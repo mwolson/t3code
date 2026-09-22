@@ -55,6 +55,6 @@ export function moveDraftToProject(draftId: DraftId, project: EnvironmentProject
       })),
     );
   }
-  seedDraftModelSelection(draftId, projectRef);
+  seedDraftModelSelection(draftId, projectRef, { preferLastUsed: true });
   return true;
 }
