@@ -11831,6 +11831,12 @@
   "e53efea34895f488": "Mise à jour prête",
   "e0f68c2e11d6a0a1": "Redémarrage…",
   "18040c4f55f3b533": "Version",
+  "14f6d917c9e10eb7": ["Vérification de ", ["product"]],
+  "40ba2019fad2c2be": [
+    "Impossible de charger ",
+    ["product"],
+    ". Réessayez sans effacer les données de l’application."
+  ],
   "89607fc089432360": ["Vider le cache de ", ["environment"], " ?"],
   "439396cf73bd66d6": "Cela supprime les fils hors ligne, les métadonnées du serveur et les branches en cache de cet environnement. La connexion enregistrée et les identifiants restent intacts.",
   "8c213eeb0e2cd68e": "Vider le cache",

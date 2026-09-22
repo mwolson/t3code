@@ -11804,6 +11804,11 @@
   "e53efea34895f488": "Update bereit",
   "e0f68c2e11d6a0a1": "Wird neu gestartet…",
   "18040c4f55f3b533": "Version",
+  "14f6d917c9e10eb7": [["product"], " wird geprüft"],
+  "40ba2019fad2c2be": [
+    ["product"],
+    " konnte nicht geladen werden. Versuche es erneut, ohne App-Daten zu löschen."
+  ],
   "89607fc089432360": ["Cache für ", ["environment"], " leeren?"],
   "439396cf73bd66d6": "Dadurch werden Offline-Threads, Server-Metadaten und zwischengespeicherte Branches dieser Umgebung entfernt. Die gespeicherte Verbindung und die Anmeldedaten bleiben erhalten.",
   "8c213eeb0e2cd68e": "Cache leeren",
