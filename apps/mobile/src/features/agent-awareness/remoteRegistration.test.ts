@@ -34,6 +34,7 @@ import {
 } from "../../persistence/mobile-preferences";
 import { MobileSecureStorageError } from "../../persistence/mobile-secure-storage";
 import * as MobileStorage from "../../persistence/mobile-storage";
+import { makeRelayDeviceRegistrationRequest } from "./registrationPayload";
 import {
   __resetAgentAwarenessRemoteRegistrationForTest,
   agentAwarenessNotificationsReady,
@@ -271,7 +272,10 @@ const layerPersistenceTest = Layer.merge(
   ),
 );
 
-const layerRelayTest = ManagedRelayLayer.layer("https://relay.example.test").pipe(
+const layerRelayTest = ManagedRelayLayer.layer({
+  relayUrl: "https://relay.example.test",
+  background: { kind: "default", url: null },
+}).pipe(
   Layer.provide(Layer.mergeAll(FetchHttpClient.layer, Dpop.layer)),
   Layer.merge(layerPersistenceTest),
 );
@@ -360,6 +364,33 @@ describe("makeRelayDeviceRegistrationRequest", () => {
     widgetMocks.dismissEnded.mockReset();
     environmentConfigsMock.configs.clear();
   });
+
+  it.each([false, true])(
+    "sets personal relay registration preferences for opt-in %j",
+    (iosPushRelay) => {
+      Constants.expoConfig!.extra = {
+        iosPersonalTeamBuild: true,
+        iosPushRelay,
+        relay: { backgroundUrl: "https://private.example.test" },
+      };
+
+      expect(
+        makeRelayDeviceRegistrationRequest({
+          deviceId: "device-1",
+          label: "Julius's iPhone",
+          iosMajorVersion: 18,
+          appVersion: "1.0.0",
+          pushToken: "apns-token",
+          pushToStartToken: "push-to-start-token",
+          notificationsEnabled: true,
+          preferences: {},
+        }).preferences,
+      ).toMatchObject({
+        liveActivitiesEnabled: iosPushRelay,
+        notificationsEnabled: iosPushRelay,
+      });
+    },
+  );
 
   it.effect("registers a Live Activity push token that rotates after registration", () => {
     const registeredTokens: Array<string> = [];
@@ -1090,4 +1121,64 @@ describe("makeRelayDeviceRegistrationRequest", () => {
       }),
     );
   });
+  it.effect(
+    "refreshes a personal iOS registration on cold start and on foreground after a minute",
+    () => {
+      const privateUrl = "https://private.example.test";
+      Constants.expoConfig!.extra = {
+        iosPersonalTeamBuild: true,
+        iosPushRelay: true,
+        relay: {
+          url: "https://relay.example.test",
+          backgroundUrl: privateUrl,
+        },
+      };
+      setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token"), "user-a");
+      return Effect.gen(function* () {
+        const client = yield* ManagedRelay.ManagedRelayClient;
+        const register = vi
+          .spyOn(client, "registerDevice")
+          .mockReturnValue(Effect.succeed({ ok: true }));
+        yield* runBackgroundOperations();
+        expect(register).toHaveBeenCalledTimes(1);
+        expect(registrationRecordStore.current?.signature).toContain(privateUrl);
+        // Keep the persisted signature across a simulated cold start.
+        __resetAgentAwarenessRemoteRegistrationForTest();
+        appStateMock.listeners.length = 0;
+        setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token"), "user-a");
+        yield* runBackgroundOperations();
+        expect(register).toHaveBeenCalledTimes(2);
+        register.mockClear();
+        yield* TestClock.adjust("30 seconds");
+        for (const listener of appStateMock.listeners) listener("active");
+        yield* runBackgroundOperations();
+        expect(register).not.toHaveBeenCalled();
+        yield* TestClock.adjust("31 seconds");
+        for (const listener of appStateMock.listeners) listener("active");
+        yield* runBackgroundOperations();
+        expect(register).toHaveBeenCalledTimes(1);
+      }).pipe(Effect.provide(layerRelayTest));
+    },
+  );
+
+  it.effect.each([undefined, "https://relay.example.test"])(
+    "never registers a personal device through the primary relay (%j)",
+    (backgroundUrl) => {
+      Constants.expoConfig!.extra = {
+        iosPersonalTeamBuild: true,
+        iosPushRelay: true,
+        relay: { url: "https://relay.example.test", backgroundUrl },
+      };
+      setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token"), "user-a");
+      return Effect.gen(function* () {
+        const client = yield* ManagedRelay.ManagedRelayClient;
+        const register = vi
+          .spyOn(client, "registerDevice")
+          .mockReturnValue(Effect.succeed({ ok: true }));
+        yield* runBackgroundOperations();
+        expect(register).not.toHaveBeenCalled();
+        expect(saveAgentAwarenessRegistrationRecord).not.toHaveBeenCalled();
+      }).pipe(Effect.provide(layerRelayTest));
+    },
+  );
 });
