@@ -17307,7 +17307,12 @@
     [
       "count",
       "plural",
-      { "few": "sekundy", "many": "sekund", "one": "sekunda", "other": "sekundy" }
+      {
+        "few": "sekundy",
+        "many": "sekund",
+        "one": "sekunda",
+        "other": "sekundy"
+      }
     ]
   ],
   "ec045fc4902f8611": "Interwał sprawdzania stanu dostawcy",
@@ -25099,5 +25104,25 @@
   "f706aecb14cff5d5": ["Wejście: ", ["tokens"], ", ", ["cached"], " z pamięci podręcznej"],
   "4dfea773d58f15a8": ["Wejście: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]],
-  "eaf3beb8101eccd9": "Nic nie wybrano"
+  "eaf3beb8101eccd9": "Nic nie wybrano",
+  "81697a9b39d9ac0a": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Zadanie w tle zakończone",
+        "other": ["Zakończono ", ["count"], " zadań w tle"]
+      }
+    ]
+  ],
+  "7fa3001eb5349a76": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Delegowane zadanie zakończone",
+        "other": ["Zakończono ", ["count"], " delegowanych zadań"]
+      }
+    ]
+  ]
 }
