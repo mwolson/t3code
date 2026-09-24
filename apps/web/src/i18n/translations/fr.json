@@ -22841,5 +22841,25 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Éléments de navigation : ", ["enabled"], " sur ", ["total"], " activés"]
+  "4ffc7bec32e0b867": ["Éléments de navigation : ", ["enabled"], " sur ", ["total"], " activés"],
+  "81697a9b39d9ac0a": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Tâche d’arrière-plan terminée",
+        "other": [["count"], " tâches d’arrière-plan terminées"]
+      }
+    ]
+  ],
+  "7fa3001eb5349a76": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Tâche déléguée terminée",
+        "other": [["count"], " tâches déléguées terminées"]
+      }
+    ]
+  ]
 }

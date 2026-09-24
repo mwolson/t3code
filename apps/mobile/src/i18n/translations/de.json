@@ -8111,6 +8111,26 @@
   "45fefda8ed839d5d": "Der Thread konnte nicht synchronisiert werden.",
   "da591440b6b0d949": "Frühere Aktivitäten konnten nicht geladen werden.",
   "716d2957c562c136": "Der Arbeitsverlauf hat sich geändert. Lade ihn erneut.",
+  "81697a9b39d9ac0a": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Hintergrundaufgabe abgeschlossen",
+        "other": [["count"], " Hintergrundaufgaben abgeschlossen"]
+      }
+    ]
+  ],
+  "7fa3001eb5349a76": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Delegierte Aufgabe abgeschlossen",
+        "other": [["count"], " delegierte Aufgaben abgeschlossen"]
+      }
+    ]
+  ],
   "97041f24cb34b781": "Das Reset-Guthaben konnte nicht verwendet werden.",
   "581c0a331106a4b4": "Der Zugriff dieser Verbindung auf Diagnose und Nutzung konnte nicht geprüft werden.",
   "89e943b7b71b1bef": "Diese Verbindung hat keinen Zugriff auf Diagnose und Nutzung.",

@@ -22438,5 +22438,25 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Navigation entries: ", ["enabled"], " of ", ["total"], " on"]
+  "4ffc7bec32e0b867": ["Navigation entries: ", ["enabled"], " of ", ["total"], " on"],
+  "81697a9b39d9ac0a": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Background task finished",
+        "other": [["count"], " background tasks finished"]
+      }
+    ]
+  ],
+  "7fa3001eb5349a76": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Delegated task finished",
+        "other": [["count"], " delegated tasks finished"]
+      }
+    ]
+  ]
 }

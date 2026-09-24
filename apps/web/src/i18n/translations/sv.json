@@ -22583,5 +22583,25 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"]
+  "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"],
+  "81697a9b39d9ac0a": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Bakgrundsuppgift slutförd",
+        "other": [["count"], " bakgrundsuppgifter slutförda"]
+      }
+    ]
+  ],
+  "7fa3001eb5349a76": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Delegerad uppgift slutförd",
+        "other": [["count"], " delegerade uppgifter slutförda"]
+      }
+    ]
+  ]
 }
