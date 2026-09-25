@@ -99,6 +99,7 @@ function makeFullThreadShell(
     blockedOnThreadWait: false,
     status: "idle",
     lastError: null,
+    lastErrorAt: null,
     lastErrorClass: null,
     lastErrorCode: null,
     usageLimitResetAt: null,
