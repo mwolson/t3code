@@ -163,6 +163,8 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 
+const DEFAULT_CAPABILITIES_MODEL_LIMIT = 50;
+const MAX_CAPABILITIES_MODEL_LIMIT = 100;
 const DEFAULT_SECRET_REQUEST_TIMEOUT_MS = 10 * 60 * 1_000;
 const MAX_SECRET_REQUEST_TIMEOUT_MS = 60 * 60 * 1_000;
 const TASK_WAKE_EVENTS = [
@@ -381,23 +383,9 @@ function listCapabilityModels(input: {
   readonly searchTerms: ReadonlyArray<string>;
 }) {
   const visible = visibleModels(input.provider, input.preferences);
-  const { instanceId, driver, displayName } = input.provider;
-  const providerText = `${instanceId} ${driver} ${displayName ?? ""}`
-    .normalize("NFD")
-    .toLowerCase();
-  // Whole ids like "codex-work" and their parts both name the provider.
-  const providerWords = new Set([
-    ...providerText.split(/\s+/),
-    ...providerText.split(/[^\p{L}\p{N}\p{M}]+/u),
-  ]);
+  const modelTerms = capabilityModelSearchTerms(input.provider, visible, input.searchTerms);
   const modelText = (model: ServerProviderModel) =>
     `${model.slug} ${model.name} ${model.subProvider ?? ""}`.normalize("NFD").toLowerCase();
-  // Part of a provider word ("agent" in "claudeAgent") names the provider unless a model matches it.
-  const modelTerms = input.searchTerms.filter(
-    (term) =>
-      !providerWords.has(term) &&
-      (!providerText.includes(term) || visible.some((model) => modelText(model).includes(term))),
-  );
   if (modelTerms.length > 0) {
     const matches = visible.filter((model) => {
       const text = modelText(model);
@@ -434,6 +422,79 @@ function advertisedModelsHint(models: ReadonlyArray<ServerProviderModel>, reques
   return `Advertised models: ${listed.map((model) => model.slug).join(", ")}${
     omitted > 0 ? ` and ${omitted} more; orchestrator_capabilities with search finds them` : ""
   }.`;
+}
+
+function capabilityModelSearchTerms(
+  provider: ServerProvider,
+  visible: ReadonlyArray<ServerProviderModel>,
+  searchTerms: ReadonlyArray<string>,
+) {
+  const { instanceId, driver, displayName } = provider;
+  const providerText = `${instanceId} ${driver} ${displayName ?? ""}`
+    .normalize("NFD")
+    .toLowerCase();
+  // Whole ids like "codex-work" and their parts both name the provider.
+  const providerWords = new Set([
+    ...providerText.split(/\s+/),
+    ...providerText.split(/[^\p{L}\p{N}\p{M}]+/u),
+  ]);
+  const modelText = (model: ServerProviderModel) =>
+    `${model.slug} ${model.name} ${model.subProvider ?? ""}`.normalize("NFD").toLowerCase();
+  // Part of a provider word ("agent" in "claudeAgent") names the provider unless a model matches it.
+  const modelTerms = searchTerms.filter(
+    (term) =>
+      !providerWords.has(term) &&
+      (!providerText.includes(term) || visible.some((model) => modelText(model).includes(term))),
+  );
+  return modelTerms;
+}
+
+function capabilityModelCatalog(
+  provider: ServerProvider,
+  input: {
+    readonly model: string | undefined;
+    readonly modelCursor: number | undefined;
+    readonly modelLimit: number | undefined;
+    readonly includeModelOptions: boolean;
+    readonly searchTerms: ReadonlyArray<string>;
+    readonly preferences:
+      | { readonly hiddenModels: ReadonlyArray<string>; readonly modelOrder: ReadonlyArray<string> }
+      | undefined;
+    readonly isFavorite: (model: ServerProvider["models"][number]) => boolean;
+  },
+) {
+  const visible = visibleModels(provider, input.preferences);
+  const modelTerms = capabilityModelSearchTerms(provider, visible, input.searchTerms);
+  const matchingModels = visible.filter((model) => {
+    if (input.model !== undefined) return model.slug === input.model;
+    const text = `${model.slug} ${model.name} ${model.subProvider ?? ""}`
+      .normalize("NFD")
+      .toLowerCase();
+    return modelTerms.every((term) => text.includes(term));
+  });
+  const cursor = input.model === undefined ? (input.modelCursor ?? 0) : 0;
+  const requestedLimit = input.modelLimit ?? DEFAULT_CAPABILITIES_MODEL_LIMIT;
+  const limit =
+    input.model === undefined ? Math.min(requestedLimit, MAX_CAPABILITIES_MODEL_LIMIT) : 1;
+  const page = matchingModels.slice(cursor, cursor + limit);
+  const nextCursor = cursor + page.length < matchingModels.length ? cursor + page.length : null;
+  const models = page.map((model) => {
+    const summary = {
+      id: model.slug,
+      ...(model.name.toLowerCase() === model.slug.toLowerCase() ? {} : { label: model.name }),
+      ...(input.isFavorite(model) ? { favorite: true as const } : {}),
+    };
+    const optionDescriptors = model.capabilities?.optionDescriptors;
+    if (!input.includeModelOptions || optionDescriptors === undefined) {
+      return summary;
+    }
+    return { ...summary, options: optionDescriptors };
+  });
+  return {
+    models,
+    modelsNextCursor: nextCursor,
+    modelsTotal: matchingModels.length,
+  };
 }
 
 /** Option ids and allowed values are all a delegating agent needs; labels are UI copy. */
@@ -3173,6 +3234,51 @@ const make = Effect.gen(function* () {
         toScan.length > 0 ? yield* loadProviders : machineProviders,
         cwd,
       );
+      const expandedProviderInstanceId = input.providerInstanceId ?? undefined;
+      const requestedModel = input.model ?? undefined;
+      const modelCursor = input.modelCursor ?? undefined;
+      const modelLimit = input.modelLimit ?? undefined;
+      const includeModelOptions = input.includeModelOptions ?? false;
+      const expandedProvider = providers.find(
+        (provider) => provider.instanceId === expandedProviderInstanceId,
+      );
+      if (
+        expandedProviderInstanceId === undefined &&
+        (requestedModel !== undefined ||
+          modelCursor !== undefined ||
+          modelLimit !== undefined ||
+          includeModelOptions)
+      ) {
+        return yield* failure(
+          "invalid_request",
+          "providerInstanceId is required to expand a model catalog.",
+        );
+      }
+      if (expandedProviderInstanceId !== undefined && expandedProvider === undefined) {
+        return yield* failure(
+          "provider_unavailable",
+          `Provider instance ${expandedProviderInstanceId} is not registered.`,
+        );
+      }
+      if (includeModelOptions && requestedModel === undefined) {
+        return yield* failure("invalid_request", "includeModelOptions requires an exact model id.");
+      }
+      if (
+        requestedModel !== undefined &&
+        !expandedProvider?.models.some(
+          (model) =>
+            model.slug === requestedModel &&
+            (model.isCustom ||
+              !settings.providerModelPreferences?.[
+                expandedProvider.instanceId
+              ]?.hiddenModels.includes(model.slug)),
+        )
+      ) {
+        return yield* failure(
+          "model_unavailable",
+          `Model ${requestedModel} is not advertised by provider ${expandedProviderInstanceId}.`,
+        );
+      }
       const inherited = parent?.thread.modelSelection;
       const searchTerms =
         input.search?.normalize("NFD").toLowerCase().split(/\s+/).filter(Boolean) ?? [];
@@ -3215,18 +3321,32 @@ const make = Effect.gen(function* () {
             providerInstanceId: provider.instanceId,
             driverKind: provider.driver,
             displayName: provider.displayName ?? null,
-            models: listed.map((model) => {
-              const options = model.capabilities?.optionDescriptors ?? [];
-              return {
-                id: model.slug,
-                ...(model.name.toLowerCase() === model.slug.toLowerCase()
-                  ? {}
-                  : { label: model.name }),
-                ...(options.length === 0 ? {} : { options: options.map(capabilityModelOption) }),
-                ...(isFavorite(model) ? { favorite: true as const } : {}),
-              };
-            }),
-            ...(omitted === 0 ? {} : { omittedModels: omitted }),
+            ...(provider.instanceId === expandedProviderInstanceId
+              ? capabilityModelCatalog(provider, {
+                  model: requestedModel,
+                  modelCursor,
+                  modelLimit,
+                  includeModelOptions,
+                  searchTerms,
+                  preferences: settings.providerModelPreferences?.[provider.instanceId],
+                  isFavorite,
+                })
+              : {
+                  models: listed.map((model) => {
+                    const options = model.capabilities?.optionDescriptors ?? [];
+                    return {
+                      id: model.slug,
+                      ...(model.name.toLowerCase() === model.slug.toLowerCase()
+                        ? {}
+                        : { label: model.name }),
+                      ...(options.length === 0
+                        ? {}
+                        : { options: options.map(capabilityModelOption) }),
+                      ...(isFavorite(model) ? { favorite: true as const } : {}),
+                    };
+                  }),
+                  ...(omitted === 0 ? {} : { omittedModels: omitted }),
+                }),
             ...(provider.supportedRuntimeModes === undefined ||
             provider.supportedRuntimeModes.length === 0
               ? {}
