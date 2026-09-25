@@ -2768,6 +2768,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const delivery = cohort?.delivery;
       if (
         parentRun === undefined ||
+        parentRun.status === "rolled_back" ||
         cohort?.disposition !== "open" ||
         delivery == null ||
         delivery.taskIds.length === 0 ||
@@ -2820,6 +2821,81 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         },
       });
     });
+
+  // Shares the settlement reaction or delivery-resolution span.
+  const reservePendingDelegatedCompletionDelivery = Effect.fnUntraced(function* (
+    projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "subagents">,
+    parentRun: OrchestrationV2Run,
+    emitEvent: (
+      event: Omit<OrchestrationV2DomainEvent, "id">,
+    ) => Effect.Effect<unknown, OrchestratorDispatchError>,
+  ) {
+    const threadId = projection.thread.id;
+    const cohort = parentRun.delegatedCompletion;
+    if (
+      cohort === undefined ||
+      cohort.disposition !== "open" ||
+      cohort.delivery !== null ||
+      projection.thread.archivedAt !== null ||
+      projection.thread.deletedAt !== null
+    )
+      return;
+    const parentIsLive = hasLiveRun(projection);
+    const pendingTasks = projection.subagents.filter(
+      (task) =>
+        task.origin === "app_owned" &&
+        task.runId === parentRun.id &&
+        isTerminalDelegatedTaskStatus(task.status) &&
+        task.completionDelivery?.state === "pending" &&
+        (!parentIsLive || task.completionWake === "always"),
+    );
+    if (pendingTasks.length === 0) return;
+    const now = yield* DateTime.now;
+    const messageId = yield* mapDelegatedCompletionError(
+      idAllocator.allocate.message({
+        threadId,
+        ordinal:
+          (yield* mapDelegatedCompletionError(projectionStore.getMessageCount(threadId))) + 1,
+      }),
+    );
+    for (const event of [
+      ...pendingTasks.map((task) => ({
+        type: "subagent.updated" as const,
+        threadId,
+        ...(task.runId === null ? {} : { runId: task.runId }),
+        nodeId: task.id,
+        driver: task.driver,
+        providerInstanceId: task.providerInstanceId,
+        occurredAt: now,
+        payload: {
+          ...task,
+          completionDelivery: { state: "claimed" as const, observedByRunId: null },
+          updatedAt: now,
+        },
+      })),
+      {
+        type: "run.updated" as const,
+        threadId,
+        runId: parentRun.id,
+        ...(parentRun.rootNodeId === null ? {} : { nodeId: parentRun.rootNodeId }),
+        providerInstanceId: parentRun.providerInstanceId,
+        occurredAt: now,
+        payload: {
+          ...parentRun,
+          delegatedCompletion: {
+            ...cohort,
+            nextGeneration: cohort.nextGeneration + 1,
+            delivery: {
+              generation: cohort.nextGeneration,
+              messageId,
+              taskIds: pendingTasks.map((task) => task.id),
+            },
+          },
+        },
+      },
+    ])
+      yield* emitEvent(event);
+  });
 
   const offerDelegatedCompletionDeliveries =
     /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
@@ -2951,6 +3027,72 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
     return parentRun.id;
   });
+
+  // Steering retries can all fail before the terminal event lands. Once the run settles,
+  // reoffer reservations it still carries as unaccepted steers. A steer whose results were
+  // all read can no longer deliver: release it and reserve waiting siblings, unless its
+  // owner was rolled back.
+  const recoverSettledMailboxSteers = Effect.fn("Orchestrator.recoverSettledMailboxSteers")(
+    function* (threadId: ThreadId, settledRun: OrchestrationV2Run) {
+      const { messages } = yield* projectionStore.getThreadRecords(threadId, ["messages"], {
+        messageRunIds: [settledRun.id],
+        messageRoles: ["user"],
+      });
+      const steers = new Map(
+        messages.flatMap((message) =>
+          message.delegatedCompletion === undefined || message.id === settledRun.userMessageId
+            ? []
+            : [[message.id, message.delegatedCompletion.parentRunId] as const],
+        ),
+      );
+      if (steers.size === 0) return;
+      const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
+        runIds: [...new Set(steers.values())],
+      });
+      for (const parentRun of runs) {
+        const delivery = parentRun.delegatedCompletion?.delivery;
+        if (delivery == null || steers.get(delivery.messageId) !== parentRun.id) continue;
+        if (delivery.taskIds.length > 0) {
+          yield* offerDelegatedCompletionDelivery(threadId, parentRun.id);
+        } else if (parentRun.status !== "rolled_back") {
+          yield* releaseSettledMailboxSteer(threadId, parentRun);
+        }
+      }
+    },
+  );
+
+  const releaseSettledMailboxSteer = Effect.fn("Orchestrator.releaseSettledMailboxSteer")(
+    function* (threadId: ThreadId, parentRun: OrchestrationV2Run) {
+      const cohort = parentRun.delegatedCompletion;
+      if (cohort === undefined) return;
+      const pending = yield* projectionStore.getThreadRecords(threadId, ["runs", "subagents"], {
+        runStatuses: ["preparing", "starting", "running"],
+        subagentRunIds: [parentRun.id],
+      });
+      const released: OrchestrationV2Run = {
+        ...parentRun,
+        delegatedCompletion: { ...cohort, delivery: null },
+      };
+      const events: Array<Omit<OrchestrationV2DomainEvent, "id">> = [
+        {
+          type: "run.updated",
+          threadId,
+          runId: released.id,
+          ...(released.rootNodeId === null ? {} : { nodeId: released.rootNodeId }),
+          providerInstanceId: released.providerInstanceId,
+          occurredAt: yield* DateTime.now,
+          payload: released,
+        },
+      ];
+      yield* reservePendingDelegatedCompletionDelivery(pending, released, (event) =>
+        Effect.sync(() => events.push(event)),
+      );
+      yield* writeSystemEvents(events, [], { updateDelegatedCompletionOnly: true });
+      if (events.length > 1) {
+        yield* offerDelegatedCompletionDelivery(threadId, released.id);
+      }
+    },
+  );
 
   const emitQueuedRunCancellation = Effect.fn("Orchestrator.emitQueuedRunCancellation")(
     function* (input: {
@@ -5019,6 +5161,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // A steered wake sits in another message's run, whose end never settles this delivery. Once its
     // last task is resolved, free it here so a sibling's result can still reach the parent.
     if (
+      parentRun.status !== "rolled_back" &&
       remainingTaskIds.length === 0 &&
       deliveryRun !== undefined &&
       deliveryRun.userMessageId !== delivery.messageId
@@ -9986,8 +10129,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const delivery = parentRun?.delegatedCompletion?.delivery;
       if (
         parentRun?.delegatedCompletion?.disposition !== "open" ||
+        parentRun.status === "rolled_back" ||
         delivery === null ||
         delivery === undefined ||
+        delivery.taskIds.length === 0 ||
         delivery.generation !== requestedCompletion.generation ||
         delivery.messageId !== command.messageId ||
         (projection.messages.some((candidate) => candidate.id === command.messageId) &&
@@ -21593,6 +21738,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
       }
       yield* parentUpdates.run(threadId, updateDelegatedParentTask(threadId, run.id));
+      // Recover after queue promotion.
+      if (terminal && !awaitingCapture && run.status !== "rolled_back") {
+        yield* threadDispatch.withLock(
+          threadId,
+          recoverSettledMailboxSteers(threadId, stored.event.payload),
+        );
+      }
     },
     (effect, stored, _afterCaptureFailure?: boolean) =>
       effect.pipe(
