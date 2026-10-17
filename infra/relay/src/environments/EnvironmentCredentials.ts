@@ -139,7 +139,15 @@ export function __resetCredentialCachesForTest(): void {
   isolateAcceptedCredentials.clear();
 }
 
+class CacheAcceptedCredentials extends Context.Reference<boolean>(
+  "t3code-relay/CacheAcceptedCredentials",
+  { defaultValue: () => true },
+) {}
+
 const make = Effect.gen(function* () {
+  const acceptedCredentials = (yield* CacheAcceptedCredentials)
+    ? isolateAcceptedCredentials
+    : undefined;
   const db = yield* RelayDb.RelayDb;
   const random = yield* SecureRandom.SecureRandom;
   const digest = yield* Digest.Digest;
@@ -250,7 +258,7 @@ const make = Effect.gen(function* () {
         yield* Effect.annotateCurrentSpan({ "relay.auth.rejected_credential_cached": true });
         return Option.none();
       }
-      const accepted = isolateAcceptedCredentials.get(credentialHash, nowMs);
+      const accepted = acceptedCredentials?.get(credentialHash, nowMs);
       if (accepted !== undefined) {
         yield* Effect.annotateCurrentSpan({
           "relay.auth.accepted_credential_cached": true,
@@ -310,7 +318,7 @@ const make = Effect.gen(function* () {
         environmentId: row.environmentId,
         environmentPublicKey: row.environmentPublicKey,
       };
-      isolateAcceptedCredentials.set(credentialHash, principal, nowMs);
+      acceptedCredentials?.set(credentialHash, principal, nowMs);
       return Option.some(principal);
     }),
 
@@ -391,3 +399,8 @@ const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(EnvironmentCredentials, make);
+
+// A separate admin process rotates personal credentials, so the running server must see revocations immediately.
+export const layerImmediateRevocation = layer.pipe(
+  Layer.provide(Layer.succeed(CacheAcceptedCredentials, false)),
+);
