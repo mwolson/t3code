@@ -1,7 +1,7 @@
 import { useGT, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
-import { View } from "react-native";
+import { Platform, View } from "react-native";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   threadTitleSnoozes,
@@ -26,6 +26,12 @@ import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { useThreadListNow } from "./use-thread-list-now";
 import { useAtomCommand } from "../../state/use-atom-command";
 
+import { useNavigateToPullRequest } from "../../native/useOpenPullRequest";
+import { useThreadPr } from "../../state/use-thread-pr";
+import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
+import { ThreadPrHeaderButton } from "./ThreadPrHeaderButton";
+import { budgetAndroidThreadHeader } from "./thread-header-android-budget";
+import { threadPrHeaderForm } from "./thread-pr-header-presentation";
 import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarAction, AppBarMenu, AppBarMenuItem } from "../../components/ui/AppBar.types";
 import {
@@ -41,7 +47,9 @@ import {
 } from "./ThreadGitControls";
 
 export function ThreadHeader(props: {
-  readonly thread?: EnvironmentThreadShell;
+  readonly thread: EnvironmentThreadShell;
+  readonly paneWidth?: number | null;
+  readonly listed?: boolean;
   readonly title: string;
   readonly subtitle: string;
   readonly subtitleAccent?: boolean;
@@ -64,7 +72,7 @@ export function ThreadHeader(props: {
   const environmentId = EnvironmentId.make(String(props.gitControls.environmentId));
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const denied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
-  const thread = !denied && serverConfig ? props.thread : undefined;
+  const thread = props.listed && !denied && serverConfig ? props.thread : undefined;
   const triage = useThreadListActions();
   const [customFor, setCustomFor] = useState<string | null>(null);
   const listNow = useThreadListNow(thread ? [thread] : []);
@@ -163,10 +171,49 @@ export function ThreadHeader(props: {
       : (gitMenu ?? props.activityMenu);
   const menus = [threadMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu != null);
 
+  const paneWidth = props.paneWidth ?? panes.contentPaneWidth;
+  const form = threadPrHeaderForm(paneWidth);
+  const pr = useThreadPr(props.thread, props.gitControls.gitStatus);
+  const openPullRequest = useNavigateToPullRequest();
+  const pullRequest =
+    pr === null ? undefined : (
+      <ThreadPrHeaderButton
+        pr={pr}
+        links={props.thread.pullRequests}
+        form={form}
+        onOpen={(url) => void openPullRequest(url, props.thread)}
+      />
+    );
+  const { buttonSize } = useAndroidControlSizing();
+  const directActions = budgetAndroidThreadHeader({
+    headerWidth: paneWidth,
+    buttonSize,
+    actionCount: actions.filter((action) => !action.overflowOnly).length,
+    trailingControls: 1 + (pr === null ? 0 : form === "regular" ? 2 : 1),
+  });
+  const androidMenuItems: AppBarMenu["items"] = [
+    ...actions.slice(directActions).map((action) => ({
+      id: action.accessibilityLabel,
+      title: action.accessibilityLabel,
+      subtitle: action.subtitle,
+      icon: typeof action.icon === "string" ? action.icon : action.icon.android,
+      selected: action.selected,
+      disabled: action.disabled,
+      onPress: action.onPress,
+    })),
+    ...menus.map((menu) => ({ id: menu.title, title: menu.title, items: menu.items })),
+  ];
+  // A PR with no workspace has no Git, Terminal or overflowed actions to put in the menu.
+  const androidMenus: AppBarMenu[] =
+    androidMenuItems.length === 0
+      ? []
+      : [{ title: gt`More actions`, icon: "ellipsis", items: androidMenuItems }];
+
+  const showAndroidPrMenu = Platform.OS === "android" && pr !== null;
   const bar = (
     <AppBar
       title={props.title}
-      titleMenu={{ items: titleMenu, paneWidth: panes.contentPaneWidth }}
+      titleMenu={{ items: titleMenu, paneWidth }}
       subtitle={props.subtitle}
       subtitleAccent={props.subtitleAccent}
       onBackToList={goBack}
@@ -179,8 +226,9 @@ export function ThreadHeader(props: {
             }
           : undefined
       }
-      actions={actions}
-      menus={menus}
+      actions={showAndroidPrMenu ? actions.slice(0, directActions) : actions}
+      menus={showAndroidPrMenu ? androidMenus : menus}
+      beforeLastControl={pullRequest}
       hideBottomBorder
     />
   );
