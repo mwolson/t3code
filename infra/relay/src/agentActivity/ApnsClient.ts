@@ -63,6 +63,7 @@ export class ApnsHttpRequestError extends Schema.TaggedError<ApnsHttpRequestErro
     tokenSuffix: Schema.String,
     stage: Schema.Literals(["send", "read-response"]),
     status: Schema.NullOr(Schema.Number),
+    apnsId: Schema.optional(Schema.NullOr(Schema.String)),
     cause: Schema.Defect(),
   },
 ) {
@@ -287,7 +288,7 @@ export class ApnsClient extends Context.Service<
   }
 >()("t3code-relay/agentActivity/ApnsClient") {}
 
-const make = Effect.gen(function* () {
+export const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const providerTokens = yield* ApnsProviderTokens.ApnsProviderTokens;
 
@@ -340,6 +341,7 @@ const make = Effect.gen(function* () {
             tokenSuffix: input.request.token.slice(-8),
             stage: "read-response",
             status: response.status,
+            apnsId: Option.getOrNull(Headers.get(response.headers, "apns-id")),
             cause: causeWithoutRequestUrl(cause),
           }),
       ),
@@ -403,6 +405,7 @@ const make = Effect.gen(function* () {
               tokenSuffix: input.request.token.slice(-8),
               stage: "read-response",
               status: response.status,
+              apnsId: Option.getOrNull(Headers.get(response.headers, "apns-id")),
               cause: causeWithoutRequestUrl(cause),
             }),
         ),

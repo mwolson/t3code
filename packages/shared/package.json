@@ -200,6 +200,7 @@
     "./atomicWrite": "./src/atomicWrite.ts",
     "./mcpResponsePayloads": "./src/mcpResponsePayloads.ts",
     "./PtyAdapter": "./src/PtyAdapter.ts",
+    "./personalRelay": "./src/personalRelay.ts",
     "./markdownMath": "./src/markdownMath.ts",
     "./markdownDisplayMath": "./src/markdownDisplayMath.ts",
     "./url": "./src/url.ts",
