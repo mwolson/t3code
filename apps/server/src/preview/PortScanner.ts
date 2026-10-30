@@ -97,6 +97,7 @@ export interface AgentCommandStopWatcher {
 const PORT_DISCOVERY_ENV = "T3CODE_PORT_DISCOVERY";
 
 const POLL_INTERVAL = Duration.seconds(3);
+const LISTENER_MIN_AGE_MS = Duration.toMillis(POLL_INTERVAL);
 const LSOF_TIMEOUT_MS = 5_000;
 const PROC_FD_WALK_LIMIT = 50_000;
 const SOCKET_OWNER_ATTEMPTS = 3;
@@ -616,6 +617,8 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     retainCount: 0,
   });
   const webProbeCacheRef = yield* Ref.make<ReadonlyMap<string, WebProbeCacheEntry>>(new Map());
+  // The first successful read after idle shows existing listeners immediately.
+  const listenerFirstSeenRef = yield* Ref.make<ReadonlyMap<string, number> | null>(null);
   const scanSemaphore = yield* Semaphore.make(1);
   const lsofMissingRef = yield* Ref.make(false);
   const windowsProcessNamesRef = yield* Ref.make<
@@ -930,12 +933,12 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   // binary ones such as Unity's test runner or Steam's IPC.
   // Idle polls omit this span; requested scans and uncached probes retain their own spans.
   const probeWebServers = Effect.fnUntraced(function* (
-    servers: ReadonlyArray<DiscoveredLocalServer>,
+    servers: ReadonlyArray<DiscoveredLocalServer> | null,
     configuredUrls: ReadonlyArray<string>,
   ) {
     const nowMillis = yield* Clock.currentTimeMillis;
     const cached = yield* Ref.get(webProbeCacheRef);
-    const groups = makeWebProbeGroups(servers, configuredUrls);
+    const groups = makeWebProbeGroups(servers ?? [], configuredUrls);
     const probed = yield* Effect.forEach(
       groups,
       (group) => {
@@ -966,7 +969,28 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       if (probe.isWeb) configured.set(group.configuredKey, { ...group.server, url: group.url });
     }
     yield* Ref.set(webProbeCacheRef, nextCache);
-    return { discovered: servers.filter(isOwned), configured } satisfies WebProbeSnapshot;
+    let discovered = servers?.filter(isOwned) ?? [];
+    // A failed listener read cannot establish when listeners first appeared.
+    if (servers !== null) {
+      const known = yield* Ref.get(listenerFirstSeenRef);
+      const firstSeen = new Map(
+        discovered.map((server) => {
+          const key = `${server.pid}:${server.port}`;
+          return [
+            key,
+            known === null ? Number.NEGATIVE_INFINITY : (known.get(key) ?? completedAtMillis),
+          ] as const;
+        }),
+      );
+      yield* Ref.set(listenerFirstSeenRef, firstSeen);
+      discovered = discovered.filter(
+        (server) =>
+          completedAtMillis -
+            (firstSeen.get(`${server.pid}:${server.port}`) ?? completedAtMillis) >=
+          LISTENER_MIN_AGE_MS,
+      );
+    }
+    return { discovered, configured } satisfies WebProbeSnapshot;
   });
 
   // tasklist costs 200-300ms per PID; query visible servers with bounded concurrency and cache names.
@@ -1038,9 +1062,9 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   };
 
   const emptyUnixScanResult = (): {
-    readonly listeners: ReadonlyArray<DiscoveredLocalServer>;
+    readonly listeners: ReadonlyArray<DiscoveredLocalServer> | null;
     readonly owners: ReadonlyMap<number, ServerOwner>;
-  } => ({ listeners: [], owners: new Map() });
+  } => ({ listeners: null, owners: new Map() });
 
   const scanUnixListeners = Effect.fnUntraced(function* (
     resolveOwners: (pids: ReadonlyArray<number>) => Effect.Effect<ReadonlyMap<number, ServerOwner>>,
@@ -1119,9 +1143,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
           ProcessTimeoutError: recoverWindowsProbeFailure,
         }),
       );
-      return yield* withWindowsProcessNames(
-        yield* probeWebServers(listeners ?? [], configuredUrls),
-      );
+      return yield* withWindowsProcessNames(yield* probeWebServers(listeners, configuredUrls));
     }
     const { listeners } = yield* scanUnixListeners(resolveOwners);
     return yield* probeWebServers(listeners, configuredUrls);
@@ -1237,6 +1259,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       { ...state, retainCount: state.retainCount + 1 },
     ]);
     if (wasIdle) {
+      yield* scanSemaphore.withPermits(1)(Ref.set(listenerFirstSeenRef, null));
       yield* pollTick();
     }
   });
@@ -1247,7 +1270,12 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       return [retainCount === 0, { ...state, retainCount }];
     });
     if (!idle) return;
-    yield* scanSemaphore.withPermits(1)(clearOwnerCaches);
+    yield* scanSemaphore.withPermits(1)(
+      Effect.gen(function* () {
+        yield* Ref.set(listenerFirstSeenRef, null);
+        yield* clearOwnerCaches;
+      }),
+    );
   });
 
   const retain: PortDiscovery["Service"]["retain"] = Effect.acquireRelease(
