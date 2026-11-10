@@ -289,7 +289,9 @@ describe("orchestrator MCP toolkit", () => {
         ),
         Layer.provide(
           Layer.merge(
-            Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+            Layer.mock(RemoteDelegation.RemoteDelegation)({
+              pendingQuestions: () => Effect.succeed([]),
+            }),
             HandoffTestkit.layerUnused,
           ),
         ),

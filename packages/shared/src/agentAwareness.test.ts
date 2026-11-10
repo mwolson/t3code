@@ -24,6 +24,7 @@ describe("projectThreadAwarenessV2", () => {
       Pick<
         OrchestrationV2ThreadShell,
         | "activityRunStatus"
+        | "creationSource"
         | "latestRunBackgroundWake"
         | "latestRunStopRequested"
         | "status"
@@ -35,6 +36,7 @@ describe("projectThreadAwarenessV2", () => {
     > = {},
   ) => ({
     id: "thread-2" as ThreadId,
+    creationSource: "web" as const,
     lineage: {
       rootThreadId: "thread-2" as ThreadId,
       parentThreadId: null,
@@ -102,6 +104,47 @@ describe("projectThreadAwarenessV2", () => {
         thread: { ...v2Thread({ status: "completed" }), delegatedFrom: null as never },
       })?.phase,
     ).toBe("completed");
+  });
+
+  it("keeps a delegated question quiet while agent-created top-level questions notify", () => {
+    const request = {
+      id: RuntimeRequestId.make("question"),
+      kind: "user_input" as const,
+      createdAt: updatedAt,
+    };
+    const input = {
+      environmentId: "env-1" as EnvironmentId,
+      project,
+      thread: v2Thread({ pendingRuntimeRequest: request }),
+    };
+    expect(projectThreadAwarenessV2(input)?.phase).toBe("waiting_for_input");
+    const delegated = {
+      ...input.thread,
+      delegatedFrom: {
+        environmentId: "elsewhere" as EnvironmentId,
+        threadId: "parent" as ThreadId,
+        title: "Parent",
+      },
+    };
+    expect(projectThreadAwarenessV2({ ...input, thread: delegated })?.phase).toBe("running");
+    expect(
+      projectThreadAwarenessV2({
+        ...input,
+        thread: { ...delegated, pendingRuntimeRequest: { ...request, userOnly: true } },
+      })?.phase,
+    ).toBe("waiting_for_input");
+    expect(
+      projectThreadAwarenessV2({ ...input, thread: { ...delegated, status: "completed" } }),
+    ).toBeNull();
+    expect(
+      projectThreadAwarenessV2({ ...input, thread: { ...delegated, status: "failed" } }),
+    ).toBeNull();
+    expect(
+      projectThreadAwarenessV2({
+        ...input,
+        thread: { ...delegated, pendingRuntimeRequest: { ...request, kind: "command" } },
+      })?.phase,
+    ).toBe("waiting_for_approval");
   });
 
   it.each([
