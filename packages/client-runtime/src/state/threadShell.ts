@@ -68,15 +68,16 @@ const isChildRunLive = (thread: Pick<OrchestrationV2ThreadShell, "activityRunSta
       thread.status === "running" ||
       thread.status === "waiting";
 
-// A task with work of its own left: a run, a queued one, or background work it waits on.
+// A task with work of its own left: a run, a queued one, a pending request, or background work it waits on.
 const hasWorkLeft = (
   thread: Pick<
     OrchestrationV2ThreadShell,
-    "activityRunStatus" | "status" | "pendingBackgroundTasks"
+    "activityRunStatus" | "status" | "pendingBackgroundTasks" | "pendingRuntimeRequest"
   >,
 ) =>
   isChildRunLive(thread) ||
   thread.status === "queued" ||
+  thread.pendingRuntimeRequest != null ||
   backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []);
 
 /**

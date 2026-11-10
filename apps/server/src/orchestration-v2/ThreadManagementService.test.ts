@@ -17,6 +17,8 @@ import {
   ProjectId,
   ProviderInstanceId,
   RunId,
+  RuntimeRequestId,
+  type OrchestrationV2RuntimeRequest,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
@@ -651,6 +653,17 @@ it.effect("a run's delegated work does not include a message queued behind it", 
                   runs,
                   // Only a read of the runs' own messages sees the send; the other reads monitor notices.
                   messages: filter?.messageRunIds === undefined ? [] : messages,
+                  runtimeRequests: [
+                    {
+                      id: "other-question",
+                      responseCapability: { type: "message" },
+                      nodeId: "other-node",
+                      kind: "user_input",
+                      status: "pending",
+                    },
+                  ],
+                  nodes: [{ id: "other-node", runId: queuedRunId }],
+                  turnItems: [{ type: "user_input_request", requestId: "choice", runId }],
                   subagents,
                   providerThreads: [],
                 }) as unknown as OrchestrationV2ThreadProjection,
@@ -674,6 +687,17 @@ it.effect("a run's delegated work does not include a message queued behind it", 
       timedOut: false,
       resultRun: { id: runId, status: "completed" },
     });
+
+    // Only an answer to this run's question counts, even when another run asks one too.
+    const answerRunId = RunId.make("run:thread-management:answer");
+    runs.push(run(answerRunId, 3, "completed", 2));
+    messages.push({ id: "async-answer:choice", runId: answerRunId, role: "user" });
+    expect(yield* service.waitForThread({ ...wait, watchQuestions: true })).toMatchObject({
+      pendingQuestions: [],
+      resultRun: { id: answerRunId, status: "completed" },
+    });
+    runs.pop();
+    messages.pop();
 
     // A task the run delegated still holds it, and its wake answers, ahead of the queued send.
     subagents = [{ runId, status: "running" }];
@@ -959,6 +983,112 @@ it.effect(
         })
         .pipe(Effect.flip);
       expect(again.message).toContain("not asked for a result");
+    }),
+);
+
+it.effect(
+  "waitForThread reports question changes and holds a finished run until its message question resolves",
+  () =>
+    Effect.gen(function* () {
+      const projectId = ProjectId.make("project:questions");
+      const threadId = ThreadId.make("thread:questions");
+      const runId = RunId.make("run:questions");
+      const requestId = RuntimeRequestId.make("question");
+      const events = yield* Queue.unbounded<OrchestrationV2StoredEvent>();
+      const subscribed = yield* Deferred.make<void>();
+      let runPresent = true;
+      let status: OrchestrationV2Run["status"] = "running";
+      let runtimeRequests: ReadonlyArray<OrchestrationV2RuntimeRequest> = [];
+      const layerTest = ThreadManagementService.layer.pipe(
+        Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
+        Layer.provide(
+          Layer.mock(Orchestrator.OrchestratorV2)({
+            getThreadEventSequence: () => Effect.succeed(0),
+            restartContinuationPending: () => Effect.succeed(false),
+            streamStoredEventsFrom: (input) =>
+              input?.eventType === "runtime-request.updated"
+                ? Stream.fromEffect(Deferred.succeed(subscribed, undefined)).pipe(
+                    Stream.drain,
+                    Stream.concat(Stream.fromQueue(events)),
+                  )
+                : Stream.never,
+            getThreadRecords: () =>
+              Effect.sync(
+                () =>
+                  ({
+                    thread: { id: threadId, projectId, deletedAt: null },
+                    runs: runPresent ? [{ id: runId, status }] : [],
+                    nodes: [{ id: NodeId.make("question-node"), runId }],
+                    runtimeRequests,
+                  }) as unknown as OrchestrationV2ThreadProjection,
+              ),
+          }),
+        ),
+        Layer.provide(ServerSettings.layerTest()),
+        Layer.provide(layerReceiptsTest),
+      );
+      const service = yield* ThreadManagementService.ThreadManagementService.pipe(
+        Effect.provide(layerTest),
+      );
+      const input = { projectId, threadId, runId, timeoutMs: 1, watchQuestions: true };
+      const initial = yield* service.waitForThread(input).pipe(Effect.forkChild);
+      yield* TestClock.adjust("1 millis");
+      expect(yield* Fiber.join(initial)).toMatchObject({ timedOut: false, pendingQuestions: [] });
+      const waiting = yield* service
+        .waitForThread({ ...input, knownQuestionIds: [] })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(subscribed);
+      runtimeRequests = [
+        {
+          id: requestId,
+          nodeId: NodeId.make("question-node"),
+          kind: "user_input",
+          status: "pending",
+          responseCapability: { type: "live", providerSessionId: "session" },
+        } as OrchestrationV2RuntimeRequest,
+      ];
+      yield* Queue.offer(events, {
+        event: { type: "runtime-request.updated" },
+      } as OrchestrationV2StoredEvent);
+      expect(yield* Fiber.join(waiting)).toMatchObject({
+        timedOut: false,
+        pendingQuestions: [{ id: requestId, responseMode: "live" }],
+      });
+      status = "completed";
+      runtimeRequests = [{ ...runtimeRequests[0]!, responseCapability: { type: "message" } }];
+      const held = yield* service
+        .waitForThread({ ...input, knownQuestionIds: [requestId] })
+        .pipe(Effect.forkChild);
+      yield* TestClock.adjust("1 millis");
+      expect(yield* Fiber.join(held)).toMatchObject({
+        timedOut: true,
+        pendingQuestions: [{ id: requestId, responseMode: "message" }],
+      });
+      const answered = yield* service
+        .waitForThread({ ...input, knownQuestionIds: [requestId] })
+        .pipe(Effect.forkChild);
+      runtimeRequests = [];
+      yield* Queue.offer(events, {
+        event: { type: "runtime-request.updated" },
+      } as OrchestrationV2StoredEvent);
+      expect(yield* Fiber.join(answered)).toMatchObject({
+        timedOut: false,
+        pendingQuestions: [],
+        run: { status: "completed" },
+      });
+      runPresent = false;
+      runtimeRequests = [
+        {
+          id: requestId,
+          nodeId: NodeId.make("question-node"),
+          kind: "user_input",
+          status: "pending",
+          responseCapability: { type: "message" },
+        } as OrchestrationV2RuntimeRequest,
+      ];
+      expect(
+        yield* service.waitForThread({ projectId, threadId, timeoutMs: 1, watchQuestions: true }),
+      ).toMatchObject({ run: null, pendingQuestions: [{ id: requestId }] });
     }),
 );
 
