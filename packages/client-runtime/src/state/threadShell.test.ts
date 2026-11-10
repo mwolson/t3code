@@ -849,7 +849,7 @@ describe("v2 thread shell lists", () => {
       threads: [{ ...parent, archivedAt: v2Now }],
     });
     expect(listed()).toEqual([`${remoteEnvironmentId}/${task.id}`]);
-    // It is still listed while its turn has ended but it waits on a helper of its own.
+    // It is still listed while its turn has ended but it waits on a helper of its own or a question.
     const finished = { ...task, status: "completed" as const, activityRunStatus: null };
     const waiting = {
       ...finished,
@@ -860,6 +860,16 @@ describe("v2 thread shell lists", () => {
     registry.set(snapshotAtom(remoteEnvironmentId), {
       ...v2ShellSnapshot,
       threads: [waiting, { ...helper, pendingRuntimeRequest: approval }],
+    });
+    expect(listed()).toEqual([`${remoteEnvironmentId}/${task.id}`]);
+    registry.set(snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      threads: [
+        {
+          ...finished,
+          pendingRuntimeRequest: { ...approval, kind: "user_input" as const },
+        },
+      ],
     });
     expect(listed()).toEqual([`${remoteEnvironmentId}/${task.id}`]);
     // Once it finishes, it follows its archived or deleted parent out of the lists.

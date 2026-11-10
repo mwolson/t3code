@@ -5,13 +5,18 @@ import {
   EnvironmentId,
   EventId,
   MessageId,
+  NodeId,
   type OrchestrationV2Command,
+  type OrchestrationV2RuntimeRequest,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
+  RuntimeRequestId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { AgentScope } from "@t3tools/shared/AgentScope";
@@ -469,6 +474,336 @@ it.effect(
       const waited = yield* Fiber.join(waiter);
       expect(waited.run?.id).toBe(firstRun.id);
       expect(waited.run?.status).toBe("completed");
+    }).pipe(Effect.provide(layer));
+  },
+);
+
+it.effect(
+  "waitForThread reports question changes and holds a finished run until its message question resolves",
+  () => {
+    const projectId = ProjectId.make("project:thread-management:questions");
+    const threadId = ThreadId.make("thread:thread-management:questions");
+    const requestId = RuntimeRequestId.make("request:thread-management:question");
+    const layer = makeLayer();
+
+    return Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const now = yield* DateTime.now;
+
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("questions:create"),
+        threadId,
+        projectId,
+        title: "Questions",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("questions:run1"),
+        threadId,
+        messageId: MessageId.make("questions:run1"),
+        text: "Ask if unsure",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const firstRun = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      const nodeId = firstRun.rootNodeId!;
+      const providerTurnId = ProviderTurnId.make("provider-turn:questions");
+      const baseRequest: OrchestrationV2RuntimeRequest = {
+        id: requestId,
+        nodeId,
+        providerTurnId,
+        nativeRequestRef: null,
+        kind: "user_input",
+        status: "pending",
+        responseCapability: {
+          type: "live",
+          providerSessionId: ProviderSessionId.make("provider-session:questions"),
+        },
+        createdAt: now,
+        resolvedAt: null,
+      };
+
+      const waiting = yield* threads
+        .waitForThread({
+          projectId,
+          threadId,
+          runId: firstRun.id,
+          timeoutMs: 60_000,
+          watchQuestions: true,
+          knownQuestionIds: [],
+        })
+        .pipe(Effect.forkChild);
+      yield* TestClock.adjust("50 millis");
+      expect(waiting.pollUnsafe()).toBeUndefined();
+
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("questions:req-live"),
+            type: "runtime-request.updated",
+            threadId,
+            runId: firstRun.id,
+            occurredAt: now,
+            payload: baseRequest,
+          },
+        ],
+      });
+      expect(yield* Fiber.join(waiting)).toMatchObject({
+        timedOut: false,
+        pendingQuestions: [{ id: requestId, responseMode: "live" }],
+      });
+
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("questions:run-complete"),
+            type: "run.updated",
+            threadId,
+            runId: firstRun.id,
+            occurredAt: now,
+            payload: { ...firstRun, status: "completed", startedAt: now, completedAt: now },
+          },
+          {
+            id: EventId.make("questions:req-message"),
+            type: "runtime-request.updated",
+            threadId,
+            runId: firstRun.id,
+            occurredAt: now,
+            payload: { ...baseRequest, responseCapability: { type: "message" } },
+          },
+        ],
+      });
+
+      const held = yield* threads
+        .waitForThread({
+          projectId,
+          threadId,
+          runId: firstRun.id,
+          timeoutMs: 50,
+          watchQuestions: true,
+          knownQuestionIds: [requestId],
+        })
+        .pipe(Effect.forkChild);
+      yield* TestClock.adjust("50 millis");
+      expect(yield* Fiber.join(held)).toMatchObject({
+        timedOut: true,
+        pendingQuestions: [{ id: requestId, responseMode: "message" }],
+      });
+
+      const answered = yield* threads
+        .waitForThread({
+          projectId,
+          threadId,
+          runId: firstRun.id,
+          timeoutMs: 60_000,
+          watchQuestions: true,
+          knownQuestionIds: [requestId],
+        })
+        .pipe(Effect.forkChild);
+      yield* TestClock.adjust("10 millis");
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("questions:req-resolved"),
+            type: "runtime-request.updated",
+            threadId,
+            runId: firstRun.id,
+            occurredAt: now,
+            payload: {
+              ...baseRequest,
+              responseCapability: { type: "message" },
+              status: "resolved",
+              resolvedAt: now,
+            },
+          },
+        ],
+      });
+      expect(yield* Fiber.join(answered)).toMatchObject({
+        timedOut: false,
+        pendingQuestions: [],
+        run: { id: firstRun.id, status: "completed" },
+      });
+
+      // A pending question from an unrelated later run is filtered out, while an async-answer
+      // to firstRun's own question attributes that answering run back to firstRun.
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("questions:unrelated"),
+        threadId,
+        messageId: MessageId.make("questions:unrelated"),
+        text: "Unrelated later message",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const afterUnrelated = yield* orchestrator.getThreadProjection(threadId);
+      const unrelatedRun = afterUnrelated.runs[1]!;
+      const otherRequestId = RuntimeRequestId.make("request:thread-management:other-question");
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("questions:run1-item"),
+            type: "turn-item.updated",
+            threadId,
+            runId: firstRun.id,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make("item:questions:run1-ask"),
+              threadId,
+              runId: firstRun.id,
+              nodeId,
+              providerThreadId: ProviderThreadId.make("provider-thread:questions"),
+              providerTurnId,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 10,
+              status: "completed",
+              title: "Question",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              type: "user_input_request",
+              requestId,
+              questions: [],
+            },
+          },
+          {
+            id: EventId.make("questions:other-req"),
+            type: "runtime-request.updated",
+            threadId,
+            runId: unrelatedRun.id,
+            occurredAt: now,
+            payload: {
+              ...baseRequest,
+              id: otherRequestId,
+              nodeId: unrelatedRun.rootNodeId!,
+              responseCapability: { type: "message" },
+            },
+          },
+          {
+            id: EventId.make("questions:unrelated-complete"),
+            type: "run.updated",
+            threadId,
+            runId: unrelatedRun.id,
+            occurredAt: now,
+            payload: { ...unrelatedRun, status: "completed", startedAt: now, completedAt: now },
+          },
+        ],
+      });
+
+      expect(
+        yield* threads.waitForThread({
+          projectId,
+          threadId,
+          runId: firstRun.id,
+          untilDelegatedWorkSettled: true,
+          timeoutMs: 50,
+          watchQuestions: true,
+        }),
+      ).toMatchObject({
+        timedOut: false,
+        pendingQuestions: [],
+        run: { id: firstRun.id, status: "completed" },
+      });
+
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("questions:answer"),
+        threadId,
+        messageId: MessageId.make(`async-answer:${requestId}`),
+        text: "Answer to firstRun",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const answerRun = (yield* orchestrator.getThreadProjection(threadId)).runs[2]!;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("questions:answer-complete"),
+            type: "run.updated",
+            threadId,
+            runId: answerRun.id,
+            occurredAt: now,
+            payload: { ...answerRun, status: "completed", startedAt: now, completedAt: now },
+          },
+        ],
+      });
+      expect(
+        yield* threads.waitForThread({
+          projectId,
+          threadId,
+          runId: firstRun.id,
+          untilDelegatedWorkSettled: true,
+          timeoutMs: 50,
+          watchQuestions: true,
+        }),
+      ).toMatchObject({
+        timedOut: false,
+        pendingQuestions: [],
+        resultRun: { id: answerRun.id, status: "completed" },
+      });
+
+      // With no run selected and no runs on the thread, waitForThread returns run: null
+      // while still listing pending questions.
+      const emptyThreadId = ThreadId.make("thread:thread-management:no-run-questions");
+      const orphanNodeId = NodeId.make("node:thread-management:no-run-question");
+      const orphanRequestId = RuntimeRequestId.make("request:thread-management:no-run-question");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("questions:empty:create"),
+        threadId: emptyThreadId,
+        projectId,
+        title: "Empty questions",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("questions:empty:req"),
+            type: "runtime-request.updated",
+            threadId: emptyThreadId,
+            occurredAt: now,
+            payload: {
+              ...baseRequest,
+              id: orphanRequestId,
+              nodeId: orphanNodeId,
+              responseCapability: { type: "message" },
+            },
+          },
+        ],
+      });
+      expect(
+        yield* threads.waitForThread({
+          projectId,
+          threadId: emptyThreadId,
+          timeoutMs: 1,
+          watchQuestions: true,
+        }),
+      ).toMatchObject({
+        run: null,
+        pendingQuestions: [{ id: orphanRequestId, responseMode: "message" }],
+      });
     }).pipe(Effect.provide(layer));
   },
 );
