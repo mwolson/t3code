@@ -176,6 +176,7 @@ export function useVoiceTranscriptionDestination() {
         ? gt`${{ provider: CLOUD_SPEECH_LABELS[provider] }} via ${{ environment: environment.label }}`
         : (environment?.label ?? null),
     prepared: supported && canDictate ? connection : null,
+    ...(supported && canDictate && connection === null ? { disconnected: true } : {}),
   };
 }
 
@@ -206,6 +207,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     readonly prepared: PreparedConnection;
     readonly value: EnvironmentSpeechStatus | null;
   } | null>(null);
+  const [offered, setOffered] = useState({ grantId, ready: false });
   const [setup, setSetup] = useState(INITIAL_SETUP);
   const [previousDestination, setPreviousDestination] = useState({ prepared, grantId });
   const [previousOwner, setPreviousOwner] = useState({
@@ -287,7 +289,8 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       disposed = true;
     };
   }, [prepared, cloudProvider]);
-  const currentStatus = !cloudProvider && status?.prepared === prepared ? status.value : null;
+  const answered = status?.prepared === prepared;
+  const currentStatus = !cloudProvider && answered ? status.value : null;
   const setupModelId = setup.model?.id;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls download progress while setup owns an active model download
@@ -540,6 +543,14 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         await navigate({ to: "/settings/voice", hash: "voice-transcription-destination" });
       return;
     }
+    if (destination.disconnected) {
+      toastManager.add({
+        type: "error",
+        title: m(msg("Could not start voice input")),
+        description: m(msg("The selected environment is not connected.")),
+      });
+      return;
+    }
     if (!session || voiceInputBlocksSubmission(session.state)) return;
     const request = ++startRequestRef.current;
     const owner = latestRef.current.input.ownerKey;
@@ -605,14 +616,25 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     else press.settle();
   }, [grantId, session, prepared, status, input.ownerKey, input.disabled, start]);
 
-  const destinationReady =
-    grantId === null
-      ? Boolean(destination.localDefaultEnvironmentId) ||
-        (Boolean(destination.offerFirstRunSetup) && input.offerSetup !== false)
-      : onDevice ||
-        (prepared !== null &&
-          (cloudProvider !== undefined ||
-            (status?.prepared === prepared && status.value?.supported !== false)));
+  // A reconnect replaces the connection and reruns the probe; the last answer holds meanwhile.
+  let answer: boolean | undefined;
+  if (grantId === null) {
+    answer =
+      Boolean(destination.localDefaultEnvironmentId) ||
+      (Boolean(destination.offerFirstRunSetup) && input.offerSetup !== false);
+  } else if (onDevice) {
+    answer = true;
+  } else if (prepared === null) {
+    answer = destination.disconnected ? undefined : false;
+  } else if (cloudProvider !== undefined) {
+    answer = true;
+  } else if (answered) {
+    answer = status.value?.supported !== false;
+  }
+  if (answer !== undefined && (offered.grantId !== grantId || offered.ready !== answer)) {
+    setOffered({ grantId, ready: answer });
+  }
+  const destinationReady = answer ?? (offered.grantId === grantId && offered.ready);
   const { inline: inlineSetup, ...setupState } = setup;
   return {
     available:
