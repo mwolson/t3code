@@ -4,6 +4,8 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -229,7 +231,10 @@ function quitFromSignal(
   );
 }
 
-const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
+const make = (
+  quit: QuitState,
+  spawner: ChildProcessSpawner.ChildProcessSpawner["Service"],
+): DesktopLifecycle["Service"] => ({
   relaunch: Effect.fn("desktop.lifecycle.relaunch")(function* (reason, channelSwitch) {
     const electronApp = yield* ElectronApp.ElectronApp;
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
@@ -248,12 +253,37 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
       // Startup already acted on the app link that launched it; passing it on replays it.
       const appLinkPrefix = `${ElectronProtocol.getDesktopScheme(environment.isDevelopment)}:`;
       const args = yield* HostProcess.Arguments;
-      yield* electronApp.relaunch({
-        execPath: channelSwitch?.execPath ?? (yield* HostProcess.ExecutablePath),
-        args: channelSwitch
-          ? []
-          : args.slice(1).filter((arg) => !arg.toLowerCase().startsWith(appLinkPrefix)),
-      });
+      const relaunchArgs = channelSwitch
+        ? []
+        : args.slice(1).filter((arg) => !arg.toLowerCase().startsWith(appLinkPrefix));
+      if (Option.isSome(environment.appImagePath)) {
+        // execPath sits in a mount that unmounts on exit, and app.relaunch sets no_new_privs, which
+        // stops the AppImage's setuid fusermount. Wait for this process to exit as app.relaunch does.
+        yield* spawner
+          .spawn(
+            ChildProcess.make(
+              "/bin/sh",
+              [
+                "-c",
+                'while kill -0 "$PPID" 2>/dev/null; do sleep 0.1; done; exec "$@"',
+                "sh",
+                channelSwitch?.execPath ?? environment.appImagePath.value,
+                ...relaunchArgs,
+              ],
+              { detached: true, stdin: "ignore", stdout: "ignore", stderr: "ignore" },
+            ),
+          )
+          .pipe(
+            Effect.flatMap((handle) => handle.unref),
+            Effect.asVoid,
+            Effect.scoped,
+          );
+      } else {
+        yield* electronApp.relaunch({
+          execPath: channelSwitch?.execPath ?? (yield* HostProcess.ExecutablePath),
+          args: relaunchArgs,
+        });
+      }
       yield* electronApp.exit(0);
     }).pipe(
       Effect.catchCause((cause) => {
@@ -378,6 +408,9 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
   }),
 });
 
-export const layer = Layer.sync(DesktopLifecycle, () =>
-  make({ phase: "running", waitingSinceNanos: 0n }),
+export const layer = Layer.effect(
+  DesktopLifecycle,
+  Effect.map(ChildProcessSpawner.ChildProcessSpawner, (spawner) =>
+    make({ phase: "running", waitingSinceNanos: 0n }, spawner),
+  ),
 );
