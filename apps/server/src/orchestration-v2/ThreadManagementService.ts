@@ -858,6 +858,23 @@ const make = Effect.gen(function* () {
                   });
             }),
           );
+      case "secret_request.record":
+        return command.wake === undefined
+          ? Effect.void
+          : orchestrator
+              .getThreadRecords(command.threadId, ["runs"], { runIds: [command.runId] })
+              .pipe(
+                Effect.flatMap((projection) => {
+                  const run = projection.runs.find((candidate) => candidate.id === command.runId);
+                  return run === undefined
+                    ? Effect.void
+                    : assertProviderInstanceEnabled({
+                        projectId: projection.thread.projectId,
+                        commandId: command.commandId,
+                        instanceId: run.providerInstanceId,
+                      });
+                }),
+              );
       default:
         return Effect.void;
     }
@@ -1325,6 +1342,12 @@ const make = Effect.gen(function* () {
       // The thread-wide check would count the runs left out above, so check the kept runs from
       // the result on, as that check does.
       const resultRun = progress.resultRun;
+      if (dropped.size > 0) {
+        const waiting = yield* orchestrator
+          .getWaitingUserRequestRunIds(input.threadId)
+          .pipe(Effect.mapError(loadError));
+        if (waiting.some(kept)) return { resultRun: undefined, kept };
+      }
       const pending =
         dropped.size === 0
           ? yield* orchestrator
@@ -1402,9 +1425,9 @@ const make = Effect.gen(function* () {
             ...(input.untilOutput === true ? (["run.output-submitted"] as const) : []),
             ...(input.watchQuestions ? (["runtime-request.updated"] as const) : []),
             // What delegated work reads besides runs: tasks and their
-            // deliveries, and a provider thread's background tasks.
+            // deliveries, waiting cards, and a provider thread's background tasks.
             ...(untilDelegatedWorkSettled
-              ? (["subagent.updated", "provider-thread.updated"] as const)
+              ? (["subagent.updated", "provider-thread.updated", "turn-item.updated"] as const)
               : []),
           ] as const
         ).map((eventType) =>
@@ -1417,14 +1440,16 @@ const make = Effect.gen(function* () {
         { concurrency: "unbounded" },
       ).pipe(
         Stream.mapError(loadError),
-        Stream.filter(
-          (stored) =>
-            untilDelegatedWorkSettled ||
-            stored.event.type !== "run.updated" ||
-            selectedRun === undefined ||
-            stored.event.payload.id === targetRunId ||
-            (input.runId === undefined && stored.event.payload.ordinal < selectedRun.ordinal) ||
-            stored.event.payload.restartContinuationOfRunId !== undefined,
+        Stream.filter((stored) =>
+          stored.event.type === "turn-item.updated"
+            ? stored.event.payload.type === "secret_request" ||
+              stored.event.payload.type === "link_request"
+            : untilDelegatedWorkSettled ||
+              stored.event.type !== "run.updated" ||
+              selectedRun === undefined ||
+              stored.event.payload.id === targetRunId ||
+              (input.runId === undefined && stored.event.payload.ordinal < selectedRun.ordinal) ||
+              stored.event.payload.restartContinuationOfRunId !== undefined,
         ),
       ),
       initial.pending && initial.run !== null
