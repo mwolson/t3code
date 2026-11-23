@@ -12,6 +12,21 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
     continueThreadsAfterServerUpdate: false,
   });
 
+  it.effect("keeps a pending secret card answerable when startup cancels its run", () => {
+    const thread = Thread.ref("secret-card-recovery");
+    return noContinueStory(
+      Story.runningTurn(thread, "sign in"),
+      Story.when(Thread.requestSecret(thread)),
+      Story.reconcile("startup"),
+      Story.runs(thread, ["cancelled"]),
+      Story.projection(thread, (projection) => {
+        const card = projection.turnItems.find((item) => item.type === "secret_request");
+        assert.equal(card?.status, "waiting");
+        assert.equal(card?.secretStatus, "pending");
+      }),
+    );
+  });
+
   it.effect(
     "cancels an interrupted turn on startup and automatically continues it when enabled",
     () => {
