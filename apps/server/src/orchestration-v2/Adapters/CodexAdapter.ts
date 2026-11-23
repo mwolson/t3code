@@ -1771,7 +1771,7 @@ const CODEX_LATE_BACKGROUND_COMPACTION_CONFIG = {
   "features.async_compaction": { enabled: true, model_async_compact_threshold_percent: 85 },
 } as const;
 
-// request_secret can wait an hour; keep Codex's MCP timeout above that.
+// Long-running T3 MCP tools (e.g. t3_thread_wait, preview_*) need a generous MCP timeout.
 const CODEX_T3_MCP_TOOL_TIMEOUT_SEC = 65 * 60;
 const CODEX_T3_MCP_SERVER = "t3-code";
 // Holds T3 tools Codex must call directly, never from Code Mode. Calls arrive as

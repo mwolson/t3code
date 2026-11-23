@@ -37,6 +37,7 @@ import {
   RunId,
   RuntimeRequestId,
   ThreadId,
+  type TurnItemId,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadProjection,
@@ -1975,29 +1976,18 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
     }),
   );
 
-  it.effect("keeps a secret request pending for its ten-minute default", () =>
+  it.effect("returns pending immediately and leaves the secret card open", () =>
     Effect.gen(function* () {
-      const pending = yield* Deferred.make<void>();
-      const returned = yield* Deferred.make<void>();
       const statuses = yield* Ref.make<ReadonlyArray<string>>([]);
       yield* Effect.gen(function* () {
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-        const waiting = yield* service
-          .requestSecret(scope, {
-            label: "Token",
-            reason: "Connect the account.",
-          })
-          .pipe(
-            Effect.tap(() => Deferred.succeed(returned, undefined)),
-            Effect.forkChild,
-          );
-        yield* Deferred.await(pending);
-        yield* TestClock.adjust(Duration.millis(600_000 - 1));
-        assert.isFalse(yield* Deferred.isDone(returned));
+        const result = yield* service.requestSecret(scope, {
+          label: "Token",
+          reason: "Connect the account.",
+        });
+        assert.include(result, { status: "pending" });
+        yield* TestClock.adjust(Duration.hours(2));
         assert.deepEqual(yield* Ref.get(statuses), ["pending"]);
-        yield* TestClock.adjust(Duration.millis(1));
-        assert.include(yield* Fiber.join(waiting), { status: "timed_out" });
-        assert.deepEqual(yield* Ref.get(statuses), ["pending", "cancelled"]);
       }).pipe(
         Effect.provide(
           layerOrchestratorMcp({
@@ -2010,7 +2000,6 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                     return Effect.die("Unexpected command");
                   }
                   return Ref.update(statuses, (values) => [...values, command.secretStatus]).pipe(
-                    Effect.andThen(Deferred.succeed(pending, undefined)),
                     Effect.as(emptyDispatchResult),
                   );
                 },
@@ -2027,22 +2016,19 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       const runId = yield* Ref.make(parentRunId);
       const pending = yield* Queue.unbounded<{
         readonly commandId: CommandId;
-        readonly turnItemId: string;
+        readonly turnItemId: TurnItemId;
       }>();
       yield* Effect.gen(function* () {
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
         const ask = Effect.gen(function* () {
-          const call = yield* service
-            .requestSecret(scope, {
-              label: "Router API key",
-              reason: "Reads the firewall rules.",
-              clientRequestId: "router-key",
-              timeoutMs: 1_000,
-            })
-            .pipe(Effect.forkChild);
+          const result = yield* service.requestSecret(scope, {
+            label: "Router API key",
+            reason: "Reads the firewall rules.",
+            clientRequestId: "router-key",
+          });
           const card = yield* Queue.take(pending);
-          yield* TestClock.adjust(Duration.seconds(1));
-          assert.include(yield* Fiber.join(call), { status: "timed_out" });
+          assert.equal(result.status, "pending");
+          assert.equal("turnItemId" in result && result.turnItemId, card.turnItemId);
           return card;
         });
 

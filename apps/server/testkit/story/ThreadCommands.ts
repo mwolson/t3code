@@ -5,6 +5,7 @@ import {
   type MessageId,
   type ModelSelection,
   type OrchestrationV2Command,
+  type OrchestrationV2ServerCommand,
   type OrchestrationV2LinkedSender,
   type OrchestrationV2Notification,
   type OrchestrationV2StoredEvent,
@@ -18,6 +19,7 @@ import {
   type RuntimeMode,
   RuntimeRequestId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -34,7 +36,7 @@ export interface CommandContext {
   readonly nextMessageId: (prefix: string) => MessageId;
 }
 
-type Built = Effect.Effect<OrchestrationV2Command, StepFailed>;
+type Built = Effect.Effect<OrchestrationV2ServerCommand, StepFailed>;
 
 interface CommandBuilderBase {
   readonly _tag: "CommandBuilder";
@@ -145,7 +147,7 @@ const dispatchMessage = (
 
 const quote = (text: string) => JSON.stringify(clip(text, 28));
 
-/** Builders for `OrchestrationV2Command`s that fill ids and defaults from the story. */
+/** Builders for server commands that fill ids and defaults from the story. */
 export const Thread = {
   ref: (id: string): ThreadId => ThreadId.make(id.startsWith("thread:") ? id : `thread:${id}`),
 
@@ -478,6 +480,32 @@ export const Thread = {
         threadId: tid,
         reason: "user",
       }),
+  }),
+
+  requestSecret: (threadId: ThreadId): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: "secret_request.record",
+    threadId,
+    build: Effect.fn("Story.Thread.requestSecret")(function* (ctx, tid) {
+      const run = (yield* projectionOf(ctx.orchestrator, tid)).runs.at(-1);
+      if (run === undefined || run.rootNodeId === null) {
+        return yield* new StepFailed({
+          message: `Thread.requestSecret: ${tid} has no run with a root node`,
+        });
+      }
+      const commandId = ctx.nextCommandId("request-secret");
+      return {
+        type: "secret_request.record" as const,
+        commandId,
+        threadId: tid,
+        runId: run.id,
+        nodeId: run.rootNodeId,
+        turnItemId: TurnItemId.make(`turn-item:secret-request:${commandId}`),
+        label: "API token",
+        reason: "Sign in to staging.",
+        secretStatus: "pending" as const,
+      };
+    }),
   }),
 
   /** `as` names the child thread so later steps can address it before its id is known. */
