@@ -637,6 +637,7 @@ it.effect("a run's delegated work does not include a message queued behind it", 
         Layer.mock(Orchestrator.OrchestratorV2)({
           getThreadEventSequence: () => Effect.succeed(0),
           restartContinuationPending: () => Effect.succeed(false),
+          getWaitingUserRequestRunIds: () => Effect.succeed([]),
           delegatedTaskResultPending: () => Effect.succeed(false),
           streamStoredEventsFrom: (input) =>
             input?.eventType === "subagent.updated"
@@ -737,11 +738,13 @@ it.effect("a run's delegated work excludes an earlier run's tasks, not a later r
     };
     // The earlier run's task is still running; a monitor update after the run lost its process.
     let monitorContinuationPending = true;
+    let waitingForInput = earlierRunId;
     const layerTest = ThreadManagementService.layer.pipe(
       Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
       Layer.provide(
         Layer.mock(Orchestrator.OrchestratorV2)({
           getThreadEventSequence: () => Effect.succeed(0),
+          getWaitingUserRequestRunIds: () => Effect.succeed([waitingForInput]),
           restartContinuationPending: (pendingRun) =>
             Effect.sync(() => pendingRun.id === monitorRunId && monitorContinuationPending),
           streamStoredEventsFrom: () => Stream.never,
@@ -774,6 +777,12 @@ it.effect("a run's delegated work excludes an earlier run's tasks, not a later r
     expect((yield* Fiber.join(held)).timedOut).toBe(true);
 
     monitorContinuationPending = false;
+    waitingForInput = runId;
+    const waiting = yield* service.waitForThread(wait).pipe(Effect.forkChild);
+    yield* TestClock.adjust("1 second");
+    expect((yield* Fiber.join(waiting)).timedOut).toBe(true);
+
+    waitingForInput = earlierRunId;
     const settled = yield* service.waitForThread(wait).pipe(Effect.forkChild);
     yield* TestClock.adjust("1 second");
     expect(yield* Fiber.join(settled)).toMatchObject({
@@ -820,6 +829,7 @@ it.effect("a run's delegated work follows its task results into later runs, not 
         Layer.mock(Orchestrator.OrchestratorV2)({
           getThreadEventSequence: () => Effect.succeed(0),
           restartContinuationPending: () => Effect.succeed(false),
+          getWaitingUserRequestRunIds: () => Effect.succeed([]),
           delegatedTaskResultPending: () => Effect.succeed(false),
           streamStoredEventsFrom: (input) =>
             input?.eventType === "subagent.updated"
