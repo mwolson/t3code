@@ -14183,5 +14183,6 @@
   ],
   "1d39176684bf17b3": "Couldn't insert skill instructions. Choose a complete, readable local skill file.",
   "184a922d82984a2b": "These skill instructions would make the message too long to send. Shorten the draft or choose a shorter skill.",
-  "e6c146f0658a3f90": "Waiting on"
+  "e6c146f0658a3f90": "Waiting on",
+  "66f15c9cdaf8ad9f": "This file cannot be previewed here. Save or share it to open it in another app."
 }
