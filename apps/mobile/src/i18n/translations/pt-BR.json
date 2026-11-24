@@ -14755,5 +14755,6 @@
   "eb1790e015a8b351": ["+", ["percent"], "% Renova em instantes"],
   "8e371011c030c973": ["+", ["percent"], "% em ", ["duration"]],
   "69b9a667f6add019": ["Referência em ", ["source"]],
-  "e6c146f0658a3f90": "Aguardando"
+  "e6c146f0658a3f90": "Aguardando",
+  "66f15c9cdaf8ad9f": "Este arquivo não pode ser visualizado aqui. Salve ou compartilhe para abri-lo em outro aplicativo."
 }
