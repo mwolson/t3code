@@ -97,11 +97,14 @@ const denied: Pick<AuthSessionState, "authenticated" | "scopes"> = {
   scopes: [],
 };
 
-function hostSource(_tag: "workspace-file" | "media-file" = "media-file"): MediaActionsSource {
+function hostSource(
+  _tag: "workspace-file" | "media-file" | "draft-workspace-file" = "media-file",
+): MediaActionsSource {
   return {
     environmentId,
-    threadId,
-    resource: { _tag, threadId, path: "/repo/image.png" },
+    ...(_tag === "draft-workspace-file"
+      ? { resource: { _tag, cwd: "/repo", path: "/repo/image.png" } }
+      : { threadId, resource: { _tag, threadId, path: "/repo/image.png" } }),
     reference: { kind: "file", path: "/repo/image.png", relativePath: "image.png" },
     name: "image.png",
     mimeType: "image/png",
@@ -121,12 +124,13 @@ beforeEach(() => {
   state.copy.mockReset();
 });
 
-it.each(["media-file"] as const)(
+it.each(["media-file", "draft-workspace-file"] as const)(
   "blocks denied %s sharing and file opening while preserving path copying",
   async (_tag) => {
     const media = useMediaActions(hostSource(_tag));
     await media.share();
-    media.actions.find(({ id }) => id === "open-file")!.run();
+    const open = media.actions.find(({ id }) => id === "open-file");
+    open?.run();
     media.actions.find(({ id }) => id === "copy-full-path")!.run();
 
     expect(state.refresh).not.toHaveBeenCalled();
@@ -135,7 +139,8 @@ it.each(["media-file"] as const)(
     expect(state.copy).toHaveBeenCalledWith("/repo/image.png");
     expect(media.actions.find(({ id }) => id === "save")?.disabled).toBe(true);
     expect(media.actions.find(({ id }) => id === "save-to-library")?.disabled).toBe(true);
-    expect(media.actions.find(({ id }) => id === "open-file")?.disabled).toBe(true);
+    if (_tag === "draft-workspace-file") expect(open).toBeUndefined();
+    else expect(open?.disabled).toBe(true);
   },
 );
 
