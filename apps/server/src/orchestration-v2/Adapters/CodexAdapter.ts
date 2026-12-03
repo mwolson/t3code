@@ -596,6 +596,19 @@ const MCP_APP_CAPTURE_TIMEOUT = "20 seconds";
 // Session setup and turn start requests answer promptly; silence this long means a wedged app-server.
 const CODEX_APP_SERVER_REQUEST_DEADLINE = "2 minutes";
 
+const isProviderAdapterOpenSessionError = Schema.is(
+  ProviderAdapter.ProviderAdapterOpenSessionError,
+);
+
+class CodexAppServerInitializeTimeoutError extends Schema.TaggedError<CodexAppServerInitializeTimeoutError>()(
+  "CodexAppServerInitializeTimeoutError",
+  {},
+) {
+  override get message() {
+    return `Codex app-server did not answer initialize within ${CODEX_INITIALIZE_TIMEOUT}.`;
+  }
+}
+
 class CodexAppServerUnresponsiveError extends Schema.TaggedError<CodexAppServerUnresponsiveError>()(
   "CodexAppServerUnresponsiveError",
   { method: Schema.String },
@@ -2526,7 +2539,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     const error = new ProviderAdapter.ProviderAdapterEventStreamError({
                       driver: CODEX_PROVIDER,
                       providerSessionId: input.providerSessionId,
-                      cause: `Codex app-server did not answer initialize within ${CODEX_INITIALIZE_TIMEOUT}.`,
+                      cause: new CodexAppServerInitializeTimeoutError(),
                     });
                     return Ref.set(initializeTimeout, error).pipe(
                       Effect.andThen(Queue.fail(events, error)),
@@ -11270,13 +11283,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
       },
       (effect, input) =>
         effect.pipe(
-          Effect.mapError(
-            (cause) =>
-              new ProviderAdapter.ProviderAdapterOpenSessionError({
-                driver: CODEX_PROVIDER,
-                providerSessionId: input.providerSessionId,
-                cause,
-              }),
+          Effect.mapError((cause) =>
+            isProviderAdapterOpenSessionError(cause)
+              ? cause
+              : new ProviderAdapter.ProviderAdapterOpenSessionError({
+                  driver: CODEX_PROVIDER,
+                  providerSessionId: input.providerSessionId,
+                  cause,
+                }),
           ),
         ),
     ),
