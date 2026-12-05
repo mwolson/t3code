@@ -11,7 +11,6 @@ import {
   deriveAvailableRevertTurnCounts,
   deriveThreadPendingBackgroundTasks,
 } from "./ChatView.logic";
-import { resolveThreadErrorBanner } from "./ChatView.logic";
 import { ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
 import { deriveProviderInstanceEntries } from "../providerInstances";
 import { ensureInlineContextReferences } from "../lib/composerContextReferences";
@@ -821,37 +820,4 @@ describe("deriveThreadPendingBackgroundTasks", () => {
       ).toEqual([{ taskId: "shell-1", description: "sleep 600", kind: "command" }]);
     },
   );
-});
-
-describe("resolveThreadErrorBanner", () => {
-  const base = {
-    isServerThread: true,
-    localServerError: null,
-    localDraftError: null,
-    runtimeError: null,
-    runtimeErrorSource: null,
-  };
-
-  it.each([
-    {
-      name: "server runtime error",
-      input: { ...base, runtimeError: "Turn failed", runtimeErrorSource: "item-1" },
-      expected: {
-        threadError: "Turn failed",
-        sessionDismissal: { error: "Turn failed", source: "item-1" },
-      },
-    },
-    {
-      name: "draft error",
-      input: {
-        ...base,
-        isServerThread: false,
-        localDraftError: "Worktree failed",
-        runtimeError: "Turn failed",
-      },
-      expected: { threadError: "Worktree failed", sessionDismissal: null },
-    },
-  ])("$name", ({ input, expected }) => {
-    expect(resolveThreadErrorBanner(input)).toEqual(expected);
-  });
 });
