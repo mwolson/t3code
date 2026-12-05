@@ -700,13 +700,17 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     }
 
     if (item.kind === "snapshot") {
-      yield* Ref.set(forceSnapshot, false);
+      const resynced = yield* Ref.getAndSet(forceSnapshot, false);
       yield* SubscriptionRef.set(lastSequence, item.snapshotSequence);
+      const projection = boundedSnapshotProjection(item);
+      if (resynced && projection.thread.deletedAt !== null) {
+        yield* setDeleted();
+        return;
+      }
       const hasProgressiveHistory =
         item.historyCursor !== undefined ||
         item.hasMoreHistory !== undefined ||
         item.latestLocalTurnOrdinal !== undefined;
-      const projection = boundedSnapshotProjection(item);
       yield* setThread(
         projection,
         hasProgressiveHistory
@@ -1121,10 +1125,20 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
 
   yield* markSynchronizing;
   let defectRetries = 0;
-  const backOffAfterDefect = Effect.suspend(() => {
+  const backOffAfterDefect = Effect.gen(function* () {
     const retryDelay = subscriptionRetryDelay(THREAD_SUBSCRIPTION_RETRY_DELAY, defectRetries);
     defectRetries += 1;
-    return setStreamError(THREAD_SYNC_ERROR).pipe(Effect.andThen(Effect.sleep(retryDelay)));
+    yield* Ref.set(forceSnapshot, true);
+    yield* Ref.set(resumingLive, false);
+    yield* Ref.set(awaitingCompletion, false);
+    yield* SubscriptionRef.update(state, (current) => {
+      let status = current.status;
+      if (status !== "deleted") {
+        status = Option.isSome(current.data) ? "synchronizing" : "empty";
+      }
+      return { ...current, status, error: Option.some(THREAD_SYNC_ERROR) };
+    });
+    yield* Effect.sleep(retryDelay);
   });
   const followThread = (): Effect.Effect<
     void,
@@ -1189,6 +1203,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                       ? historyMetaFromSnapshot({ ...httpResult.snapshot, ...httpResult.history })
                       : EMPTY_THREAD_HISTORY_META;
                   yield* setThread(httpResult.snapshot.projection, { history });
+                  yield* Ref.set(forceSnapshot, false);
                   yield* remember;
                 }),
               );
