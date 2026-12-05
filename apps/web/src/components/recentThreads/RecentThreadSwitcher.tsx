@@ -422,12 +422,15 @@ function RecentThreadRow(props: {
       resolveThreadLastVisitedAt(thread.lastVisitedAt, localLastVisitedAt),
       threadWokeAt(thread, { now: view.now }),
       gt,
+      resolve,
     );
   const spoken = [
     title,
     project?.title,
     environmentLabel,
-    draftText ? gt`Unsent draft` : threadStatus?.topStatus?.label,
+    draftText
+      ? gt`Unsent draft`
+      : (threadStatus?.waitingStatus?.label ?? threadStatus?.topStatus?.label),
     current ? gt({ context: "the thread you are on now" })`current` : null,
     gt`${{ position: index + 1 }} of ${{ count: view.open.order.length }}`,
   ]
