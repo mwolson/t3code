@@ -525,6 +525,7 @@ export function deriveThreadStructureRuntime(
       turnItems: projection.turnItems,
       activeProviderThreadId: projection.thread.activeProviderThreadId,
       runs: projection.runs,
+      subagents: projection.subagents,
       pullRequests: projection.thread.pullRequests,
     }),
   );

@@ -1,6 +1,7 @@
 import * as Exit from "effect/Exit";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -390,6 +391,103 @@ it.layer(layerTest)("delegated completion delivery repairs", (it) => {
           shell?.pendingBackgroundTasks?.map((task) => task.kind),
           held,
         );
+        const projection = yield* orchestrator.getThreadProjection(threadId);
+        assert.deepEqual(
+          ProjectionStore.threadShellFromProjection(projection).pendingBackgroundTasks?.map(
+            (task) => task.kind,
+          ),
+          held,
+        );
+        // Push the older cohort's turn items outside a 1-row bounded snapshot with a newer settled
+        // run, then verify the bounded snapshot still matches the SQL shell before and after clearing.
+        if (parentRunStatus === "completed") {
+          const newerRunId = RunId.make(`${runId}-newer-window`);
+          const newerTime = DateTime.add(now, { seconds: 10 });
+          yield* sink.write({
+            events: [
+              runEvent({
+                threadId,
+                runId: newerRunId,
+                ordinal: 2,
+                status: "completed",
+                now: newerTime,
+              }),
+              {
+                id: EventId.make(`event:${newerRunId}:reply`),
+                type: "turn-item.updated",
+                threadId,
+                runId: newerRunId,
+                nodeId: NodeId.make(`node:${newerRunId}:root`),
+                driver: ProviderDriverKind.make("codex"),
+                providerInstanceId: ProviderInstanceId.make("codex"),
+                occurredAt: newerTime,
+                payload: {
+                  id: TurnItemId.make(`item:${newerRunId}:reply`),
+                  threadId,
+                  runId: newerRunId,
+                  nodeId: NodeId.make(`node:${newerRunId}:root`),
+                  providerThreadId: null,
+                  providerTurnId: null,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: 99,
+                  type: "assistant_message",
+                  status: "completed",
+                  title: null,
+                  messageId: MessageId.make(`message:${newerRunId}:reply`),
+                  text: "Newer turn outside old cohort window",
+                  streaming: false,
+                  startedAt: newerTime,
+                  completedAt: newerTime,
+                  updatedAt: newerTime,
+                },
+              },
+            ],
+          });
+          const bounded = (yield* orchestrator.getThreadSnapshotWindow(threadId, { rowLimit: 1 }))
+            .projection;
+          assert.isFalse(
+            bounded.turnItems.some((item) => item.nodeId === taskId),
+            "old cohort turn item must be outside the 1-row bounded window",
+          );
+          assert.deepEqual(
+            ProjectionStore.threadShellFromProjection(bounded).pendingBackgroundTasks?.map(
+              (task) => task.kind,
+            ),
+            held,
+          );
+          if (reserved) {
+            const oldRun = projection.runs.find((candidate) => candidate.id === runId)!;
+            const releaseTime = DateTime.add(now, { seconds: 20 });
+            yield* sink.write({
+              events: [
+                {
+                  id: EventId.make(`event:${runId}:clear-delivery`),
+                  type: "run.updated",
+                  threadId,
+                  runId,
+                  occurredAt: releaseTime,
+                  payload: {
+                    ...oldRun,
+                    delegatedCompletion: {
+                      ...oldRun.delegatedCompletion!,
+                      delivery: null,
+                    },
+                  },
+                },
+              ],
+            });
+            const releasedBounded = (yield* orchestrator.getThreadSnapshotWindow(threadId, {
+              rowLimit: 1,
+            })).projection;
+            assert.deepEqual(
+              ProjectionStore.threadShellFromProjection(
+                releasedBounded,
+              ).pendingBackgroundTasks?.map((task) => task.kind),
+              [],
+            );
+          }
+        }
       }),
   );
 

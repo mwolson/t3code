@@ -2,6 +2,7 @@ import type {
   OrchestrationV2PendingBackgroundTask,
   OrchestrationV2ProviderThread,
   OrchestrationV2Run,
+  OrchestrationV2Subagent,
   OrchestrationV2ThreadShell,
   OrchestrationV2TurnItem,
   ThreadId,
@@ -140,7 +141,16 @@ export function monitorHoldsWakeCompletion(
   );
 }
 
-type PendingBackgroundWorkRun = Pick<OrchestrationV2Run, "id" | "ordinal" | "status">;
+const TERMINAL_WORK_STATUSES = new Set<string>(["completed", "interrupted", "failed", "cancelled"]);
+
+type PendingBackgroundWorkRun = Pick<OrchestrationV2Run, "id" | "ordinal" | "status"> &
+  Partial<Pick<OrchestrationV2Run, "delegatedCompletion">>;
+
+type PendingBackgroundWorkSubagent = Pick<
+  OrchestrationV2Subagent,
+  "id" | "runId" | "origin" | "status" | "completionDelivery"
+> &
+  Partial<Pick<OrchestrationV2Subagent, "title" | "childThreadId">>;
 
 type PendingBackgroundWorkPullRequest = Pick<
   ThreadPullRequestLink,
@@ -162,6 +172,7 @@ type PendingBackgroundWorkTurnItem = {
   /** Shell readers join the owner, even when its provider thread belongs to a child app thread. */
   readonly owningProviderInstanceId?: OrchestrationV2ProviderThread["providerInstanceId"];
   readonly runId?: OrchestrationV2Run["id"] | string | null;
+  readonly nodeId?: OrchestrationV2TurnItem["nodeId"] | string | null;
   readonly nativeItemRef?: {
     readonly nativeId: string | null;
   } | null;
@@ -279,6 +290,8 @@ export function derivePendingBackgroundWork(input: {
   readonly hasActiveRun?: boolean;
   /** Excludes rolled-back runs; optional only when the caller already filtered them, as SQL shell reads do. */
   readonly runs?: ReadonlyArray<PendingBackgroundWorkRun>;
+  /** Full projections pass subagents so reserved delegated completions hold non-SQL callers too. */
+  readonly subagents?: ReadonlyArray<PendingBackgroundWorkSubagent>;
   readonly pullRequests?: ReadonlyArray<PendingBackgroundWorkPullRequest> | undefined;
 }): ReadonlyArray<PendingBackgroundWorkTask> {
   const hasActiveRun =
@@ -329,6 +342,67 @@ export function derivePendingBackgroundWork(input: {
     }
 
     byTaskId.set(taskId, pendingTaskFromTurnItem(taskId, item));
+  }
+
+  if (input.subagents !== undefined && input.runs !== undefined) {
+    const openReservedRunIds = new Set(
+      input.runs
+        .filter(
+          (run) =>
+            run.status !== "rolled_back" &&
+            run.delegatedCompletion?.disposition === "open" &&
+            run.delegatedCompletion.delivery !== null,
+        )
+        .map((run) => String(run.id)),
+    );
+    if (openReservedRunIds.size > 0) {
+      const owedTasks = input.subagents.filter(
+        (task) =>
+          task.origin === "app_owned" &&
+          TERMINAL_WORK_STATUSES.has(task.status) &&
+          task.runId !== null &&
+          openReservedRunIds.has(String(task.runId)) &&
+          (task.completionDelivery?.state === "claimed" ||
+            task.completionDelivery?.state === "pending"),
+      );
+      if (owedTasks.length > 0) {
+        const subagentItemsByNodeId = new Map<string, Array<PendingBackgroundWorkTurnItem>>();
+        for (const item of input.turnItems) {
+          if (item.type !== "subagent" || item.nodeId == null) continue;
+          const nodeKey = String(item.nodeId);
+          const list = subagentItemsByNodeId.get(nodeKey);
+          if (list === undefined) subagentItemsByNodeId.set(nodeKey, [item]);
+          else list.push(item);
+        }
+        for (const task of owedTasks) {
+          const items = subagentItemsByNodeId.get(String(task.id));
+          if (items !== undefined && items.length > 0) {
+            for (const item of items) {
+              if (!TERMINAL_WORK_STATUSES.has(item.status)) continue;
+              const taskId = nativeTaskIdFromTurnItem(item);
+              if (byTaskId.has(taskId)) continue;
+              const { owningProviderInstanceId: _owner, ...withoutOwner } = item;
+              byTaskId.set(
+                taskId,
+                pendingTaskFromTurnItem(taskId, { ...withoutOwner, status: "waiting" }),
+              );
+            }
+          } else {
+            // Bounded detail snapshots can page the terminal subagent turn item out of the window
+            // while retaining the subagent and cohort run as control state.
+            const taskId = String(task.id);
+            if (byTaskId.has(taskId)) continue;
+            const description = task.title?.trim();
+            byTaskId.set(taskId, {
+              taskId,
+              kind: "subagent",
+              ...(description && description.length > 0 ? { description } : {}),
+              ...(task.childThreadId == null ? {} : { childThreadId: task.childThreadId }),
+            });
+          }
+        }
+      }
+    }
   }
 
   for (const task of pullRequestWatchTasks(input.pullRequests)) byTaskId.set(task.taskId, task);
