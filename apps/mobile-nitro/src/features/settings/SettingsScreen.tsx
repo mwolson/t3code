@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { SIDEBAR_ROW_ITEMS } from "@t3tools/client-runtime/thread-row-layout";
 import { msg, type Msg } from "gt-i18n";
 import { useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -288,6 +289,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`provider`,
             msg({ context: "settings search keyword" })`agents`,
             msg({ context: "settings search keyword" })`subagents`,
+            SIDEBAR_ROW_ITEMS.find((item) => item.id === "waitingReason")!.label,
             msg({ context: "settings search keyword" })`spacer`,
             msg({ context: "settings search keyword" })`hide`,
             msg({ context: "settings search keyword" })`row height`,

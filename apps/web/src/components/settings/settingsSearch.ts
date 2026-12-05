@@ -8,6 +8,7 @@ import {
   sourceControlClients,
   type SourceControlDefinition,
 } from "@t3tools/client-runtime/source-control-clients";
+import { SIDEBAR_ROW_ITEMS } from "@t3tools/client-runtime/thread-row-layout";
 import { DEFAULT_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import * as Schema from "effect/Schema";
 import { mFallback, msg, useMessages, type Msg } from "gt-react";
@@ -436,6 +437,7 @@ const SETTINGS_SEARCH_ITEMS = [
       msg(
         "customize layout sidebar thread row card line branch worktree environment machine project pull request issues terminals agents hide move",
       ),
+      SIDEBAR_ROW_ITEMS.find((item) => item.id === "waitingReason")!.label,
     ],
   },
   {
