@@ -42,6 +42,7 @@ import type {
 import type { ThreadRunSummary, ThreadRuntimeSummary } from "@t3tools/client-runtime/state/shell";
 import { threadRuntimeHasInterruptibleRun } from "@t3tools/client-runtime/state/thread-execution";
 import {
+  presentLegacyWakeItem,
   turnItemIsWithdrawnReply,
   turnItemIsWorkspacePreparation,
 } from "@t3tools/client-runtime/state/turn-item-presentation";
@@ -626,8 +627,12 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
         : [],
     ),
   );
-  for (const row of input.visibleTurnItems) {
-    const { item } = row;
+  for (const sourceRow of input.visibleTurnItems) {
+    const item = presentLegacyWakeItem(sourceRow.item, input.resolve ?? m);
+    const row = item === sourceRow.item ? sourceRow : { ...sourceRow, item };
+    if (sourceRow.item.type === "user_message" && item.type === "notification") {
+      committedMessageIds.add(sourceRow.item.messageId);
+    }
     if (turnItemIsWorkspacePreparation(item) && !item.deferredWork) continue;
     if (item.type === "checkpoint") continue;
     if (turnItemIsWithdrawnReply(item)) continue;

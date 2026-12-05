@@ -6,6 +6,7 @@ import {
   type TurnFoldReplyEntry,
 } from "../turnFoldReplies.ts";
 import {
+  presentLegacyWakeItem,
   turnItemIsWithdrawnReply,
   turnItemIsWorkspacePreparation,
 } from "../state/turnItemPresentation.ts";
@@ -2656,6 +2657,7 @@ export function buildThreadFeed(
   // is reused only while these match the build that produced it.
   // An answer that started a later run stays a normal message at that run's position.
   const foldedAnswerRunIdByMessageId = new Map<string, RunId | null>();
+  const legacyWakeMessageIds = new Set<string>();
   const delegatedChildrenByRun = new Map<RunId, Set<string>>();
   for (const { item } of visibleTurnItems) {
     if (item.type === "user_input_request" && item.questionAnswer) {
@@ -2707,7 +2709,14 @@ export function buildThreadFeed(
   }
   for (let index = restart?.row ?? 0; index < visibleTurnItems.length; index += 1) {
     const row = visibleTurnItems[index]!;
-    const item = row.item;
+    const item = presentLegacyWakeItem(row.item, resolve);
+    if (
+      anchoredMessages.length > 0 &&
+      row.item.type === "user_message" &&
+      item.type === "notification"
+    ) {
+      legacyWakeMessageIds.add(row.item.messageId);
+    }
     if (turnItemIsWorkspacePreparation(item) && !item.deferredWork) continue;
     if (item.type === "todo_list" || item.type === "checkpoint") continue;
     if (turnItemIsWithdrawnReply(item)) continue;
@@ -2814,7 +2823,7 @@ export function buildThreadFeed(
       entryRows.push(index);
       continue;
     }
-    const activity = toFeedActivity(row, attemptId, resolve);
+    const activity = toFeedActivity(item === row.item ? row : { ...row, item }, attemptId, resolve);
     const rowEntries: RawThreadFeedEntry[] = [
       { type: "activity", id: activity.id, createdAt, runId: item.runId, activity },
     ];
@@ -2841,6 +2850,7 @@ export function buildThreadFeed(
   }
   const retainedMessageIds = new Set([
     ...foldedAnswerRunIdByMessageId.keys(),
+    ...legacyWakeMessageIds,
     ...entries.flatMap((entry) => (entry.type === "message" ? [entry.id] : [])),
   ]);
   const appendLocalMessage = (message: LocalThreadMessage): RawThreadFeedEntry => {

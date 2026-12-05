@@ -8835,6 +8835,26 @@
   "45fefda8ed839d5d": "Nie udało się zsynchronizować wątku.",
   "da591440b6b0d949": "Nie udało się wczytać wcześniejszej aktywności.",
   "716d2957c562c136": "Historia pracy uległa zmianie. Spróbuj wczytać ją ponownie.",
+  "81697a9b39d9ac0a": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Zadanie w tle zakończone",
+        "other": ["Zakończono ", ["count"], " zadań w tle"]
+      }
+    ]
+  ],
+  "7fa3001eb5349a76": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Delegowane zadanie zakończone",
+        "other": ["Zakończono ", ["count"], " delegowanych zadań"]
+      }
+    ]
+  ],
   "97041f24cb34b781": "Nie udało się użyć kredytu resetu.",
   "581c0a331106a4b4": "Nie udało się sprawdzić dostępu tego połączenia do diagnostyki i użycia.",
   "89e943b7b71b1bef": "To połączenie nie ma dostępu do diagnostyki i użycia.",
