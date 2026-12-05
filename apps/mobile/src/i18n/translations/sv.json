@@ -11681,6 +11681,12 @@
   "e53efea34895f488": "Uppdatering klar",
   "e0f68c2e11d6a0a1": "Startar om…",
   "18040c4f55f3b533": "Version",
+  "14f6d917c9e10eb7": ["Kontrollerar ", ["product"]],
+  "40ba2019fad2c2be": [
+    "Det gick inte att läsa in ",
+    ["product"],
+    ". Försök igen utan att rensa appens data."
+  ],
   "89607fc089432360": ["Rensa cache för ", ["environment"], "?"],
   "439396cf73bd66d6": "Detta tar bort offlinetrådar, servermetadata och cachade grenar för den här miljön. Den sparade anslutningen och autentiseringsuppgifterna påverkas inte.",
   "8c213eeb0e2cd68e": "Rensa cache",

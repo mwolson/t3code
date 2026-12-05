@@ -11591,6 +11591,8 @@
   "e53efea34895f488": "Update ready",
   "e0f68c2e11d6a0a1": "Restarting…",
   "18040c4f55f3b533": "Version",
+  "14f6d917c9e10eb7": ["Checking ", ["product"]],
+  "40ba2019fad2c2be": [["product"], " did not load. Retry without clearing app data."],
   "89607fc089432360": ["Clear cache for ", ["environment"], "?"],
   "439396cf73bd66d6": "This removes offline threads, server metadata, and cached branches for this environment. The saved connection and credentials stay intact.",
   "8c213eeb0e2cd68e": "Clear Cache",

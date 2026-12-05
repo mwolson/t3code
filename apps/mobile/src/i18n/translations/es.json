@@ -11781,6 +11781,12 @@
   "e53efea34895f488": "Actualización lista",
   "e0f68c2e11d6a0a1": "Reiniciando…",
   "18040c4f55f3b533": "Versión",
+  "14f6d917c9e10eb7": ["Comprobando ", ["product"]],
+  "40ba2019fad2c2be": [
+    "No se pudo cargar ",
+    ["product"],
+    ". Vuelve a intentarlo sin borrar los datos de la aplicación."
+  ],
   "89607fc089432360": ["¿Borrar la caché de ", ["environment"], "?"],
   "439396cf73bd66d6": "Esto quita los hilos sin conexión, los metadatos del servidor y las ramas en caché de este entorno. La conexión guardada y las credenciales se mantienen.",
   "8c213eeb0e2cd68e": "Borrar caché",
