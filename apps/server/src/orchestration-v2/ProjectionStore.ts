@@ -2013,6 +2013,7 @@ export function threadShellFromProjection(
     turnItems: projection.turnItems,
     activeProviderThreadId: projection.thread.activeProviderThreadId,
     runs,
+    subagents: projection.subagents,
     pullRequests: projection.thread.pullRequests,
   });
   const failureItem = latestRootProviderFailureItem(latestRun, projection.turnItems);
@@ -4576,6 +4577,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 }
                 -- Queued or cancelled turns must not hide the latest actual session.
                 OR run_id = ${latestTodoList?.run_id ?? null}
+                OR (
+                  status <> 'rolled_back'
+                  AND json_extract(payload_json, '$.delegatedCompletion.disposition') = 'open'
+                  AND json_extract(payload_json, '$.delegatedCompletion.delivery.messageId') IS NOT NULL
+                )
                 OR run_id = (
                   SELECT run_id FROM orchestration_v2_projection_runs
                   WHERE thread_id = ${threadId}
@@ -4707,7 +4713,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             WHERE thread_id = ${threadId}
               AND (status IN ('pending','starting','running','waiting')
                 OR run_id IN (SELECT value FROM json_each(${cohortRunIds}))
-                OR parent_node_id IN (SELECT value FROM json_each(${cohortNodeIds})))
+                OR parent_node_id IN (SELECT value FROM json_each(${cohortNodeIds}))
+                OR (
+                  origin = 'app_owned'
+                  AND status IN ('completed', 'interrupted', 'failed', 'cancelled')
+                  AND completion_delivery_state IN ('claimed', 'pending')
+                  AND run_id IN (
+                    SELECT run_id FROM orchestration_v2_projection_runs
+                    WHERE thread_id = ${threadId}
+                      AND status <> 'rolled_back'
+                      AND json_extract(payload_json, '$.delegatedCompletion.disposition') = 'open'
+                      AND json_extract(payload_json, '$.delegatedCompletion.delivery.messageId') IS NOT NULL
+                  )
+                ))
             ORDER BY COALESCE(started_at, ''), subagent_id ASC
           `,
           fields !== undefined && !fields.includes("providerSessions")

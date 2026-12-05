@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
-import { ProviderInstanceId, ProviderThreadId } from "@t3tools/contracts";
+import {
+  MessageId,
+  NodeId,
+  PositiveInt,
+  ProviderInstanceId,
+  ProviderThreadId,
+  RunId,
+} from "@t3tools/contracts";
 import {
   backgroundWorkHoldsCompletion,
   derivePendingBackgroundWork,
@@ -471,6 +478,114 @@ describe("derivePendingBackgroundWork kinds", () => {
         ],
       });
       expect(backgroundWorkHoldsCompletion(untilMerged)).toBe(true);
+    });
+
+    it("holds a finished app-owned subagent while its open cohort has a reserved delivery", () => {
+      const runId = RunId.make("run-1");
+      const nodeId = NodeId.make("node-subagent-1");
+      const baseRun = {
+        id: runId,
+        ordinal: 1,
+        status: "completed" as const,
+        delegatedCompletion: {
+          disposition: "open" as const,
+          nextGeneration: PositiveInt.make(2),
+          delivery: {
+            generation: PositiveInt.make(1),
+            messageId: MessageId.make("msg-1"),
+            taskIds: [NodeId.make("node-other")],
+          },
+        },
+      };
+      const subagent = {
+        id: nodeId,
+        runId,
+        origin: "app_owned" as const,
+        status: "completed" as const,
+        completionDelivery: { state: "pending" as const, observedByRunId: null },
+      };
+      const turnItems = [
+        {
+          id: "item-1",
+          nodeId,
+          runId,
+          type: "subagent" as const,
+          status: "completed" as const,
+          title: "Child task",
+          owningProviderInstanceId: ProviderInstanceId.make("codex"),
+        },
+      ];
+      const held = derivePendingBackgroundWork({
+        latestRun: baseRun,
+        providerThreads: [],
+        turnItems,
+        runs: [baseRun],
+        subagents: [subagent],
+      });
+      expect(held).toEqual([{ taskId: "item-1", description: "Child task", kind: "subagent" }]);
+      expect(
+        derivePendingBackgroundWork({
+          latestRun: baseRun,
+          providerThreads: [],
+          turnItems,
+          runs: [
+            { ...baseRun, delegatedCompletion: { ...baseRun.delegatedCompletion, delivery: null } },
+          ],
+          subagents: [subagent],
+        }),
+      ).toEqual([]);
+      expect(
+        derivePendingBackgroundWork({
+          latestRun: { id: RunId.make("run-2"), ordinal: 2, status: "completed" as const },
+          providerThreads: [],
+          turnItems,
+          runs: [
+            { ...baseRun, status: "rolled_back" as const },
+            { id: RunId.make("run-2"), ordinal: 2, status: "completed" as const },
+          ],
+          subagents: [subagent],
+        }),
+      ).toEqual([]);
+      // Bounded detail snapshots can omit the terminal subagent turn item outside the history window.
+      expect(
+        derivePendingBackgroundWork({
+          latestRun: baseRun,
+          providerThreads: [],
+          turnItems: [],
+          runs: [baseRun],
+          subagents: [{ ...subagent, title: "Child task" }],
+        }),
+      ).toEqual([{ taskId: String(nodeId), description: "Child task", kind: "subagent" }]);
+      expect(
+        derivePendingBackgroundWork({
+          latestRun: baseRun,
+          providerThreads: [],
+          turnItems: [],
+          runs: [
+            { ...baseRun, delegatedCompletion: { ...baseRun.delegatedCompletion, delivery: null } },
+          ],
+          subagents: [{ ...subagent, title: "Child task" }],
+        }),
+      ).toEqual([]);
+      // Idle subagents or idle turn items are not terminal and must not hold completion.
+      expect(
+        derivePendingBackgroundWork({
+          latestRun: baseRun,
+          providerThreads: [],
+          turnItems,
+          runs: [baseRun],
+          subagents: [{ ...subagent, status: "idle" as const }],
+        }),
+      ).toEqual([]);
+      expect(
+        derivePendingBackgroundWork({
+          latestRun: baseRun,
+          providerThreads: [],
+          turnItems: [{ ...turnItems[0]!, status: "idle" as const }],
+          runs: [baseRun],
+          subagents: [subagent],
+        }),
+      ).toEqual([]);
     });
   });
 });
