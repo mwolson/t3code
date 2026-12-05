@@ -164,7 +164,12 @@ const makeLaptopWith = (
       Layer.provideMerge(PeerLinkRequests.layer),
       Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
       Layer.provide(
-        Layer.merge(Layer.mock(RemoteDelegation.RemoteDelegation)({}), HandoffTestkit.layerUnused),
+        Layer.merge(
+          Layer.mock(RemoteDelegation.RemoteDelegation)({
+            pendingQuestions: () => Effect.succeed([]),
+          }),
+          HandoffTestkit.layerUnused,
+        ),
       ),
       Layer.provide(Layer.succeedContext(answering)),
       Layer.provide(NodeCrypto.layer),

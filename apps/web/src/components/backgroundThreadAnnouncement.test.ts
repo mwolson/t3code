@@ -1,10 +1,12 @@
-import { RunId } from "@t3tools/contracts";
+import { EnvironmentId, RunId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   type BackgroundThreadMemory,
   type BackgroundThreadSnapshot,
   nextBackgroundThreadAnnouncement,
+  resolveBackgroundThreadRequest,
 } from "./backgroundThreadAnnouncement";
 
 const firstRun = RunId.make("run-1");
@@ -98,5 +100,113 @@ describe("nextBackgroundThreadAnnouncement", () => {
         },
       ]),
     ).toEqual([]);
+  });
+});
+
+describe("resolveBackgroundThreadRequest", () => {
+  const question = (id: string) => ({
+    id: RuntimeRequestId.make(id),
+    kind: "user_input" as const,
+    createdAt: DateTime.makeUnsafe(0),
+  });
+  const childApproval = (parentQuestion: string | null) =>
+    resolveBackgroundThreadRequest({
+      hasPendingApprovals: false,
+      hasPendingUserInput: parentQuestion !== null,
+      pendingSubagentRequest: "approval",
+      source: {
+        lineage: {
+          rootThreadId: ThreadId.make("root"),
+          parentThreadId: null,
+          relationshipToParent: null,
+        },
+        pendingRuntimeRequest: parentQuestion === null ? null : question(parentQuestion),
+      },
+    });
+
+  it("silences a delegated question without hiding top-level or side-chat questions", () => {
+    const source = {
+      lineage: {
+        rootThreadId: ThreadId.make("root"),
+        parentThreadId: null,
+        relationshipToParent: null,
+      },
+      pendingRuntimeRequest: question("input"),
+    };
+    const input = {
+      hasPendingApprovals: false,
+      hasPendingUserInput: true,
+      pendingSubagentRequest: null,
+      source,
+    };
+    expect(resolveBackgroundThreadRequest(input).request).toBe("input");
+    expect(
+      resolveBackgroundThreadRequest({
+        ...input,
+        source: {
+          ...source,
+          pendingRuntimeRequest: { ...source.pendingRuntimeRequest, userOnly: true },
+          delegatedFrom: {
+            environmentId: EnvironmentId.make("other"),
+            threadId: ThreadId.make("parent"),
+            title: "Parent",
+          },
+        },
+      }).request,
+    ).toBe("input");
+    expect(
+      resolveBackgroundThreadRequest({
+        ...input,
+        source: {
+          ...source,
+          delegatedFrom: {
+            environmentId: EnvironmentId.make("other"),
+            threadId: ThreadId.make("parent"),
+            title: "Parent",
+          },
+        },
+      }).request,
+    ).toBeNull();
+    expect(
+      resolveBackgroundThreadRequest({
+        ...input,
+        source: {
+          ...source,
+          lineage: {
+            ...source.lineage,
+            parentThreadId: ThreadId.make("parent"),
+            relationshipToParent: "subagent",
+          },
+        },
+      }).request,
+    ).toBeNull();
+    expect(
+      resolveBackgroundThreadRequest({
+        ...input,
+        source: {
+          ...source,
+          lineage: {
+            ...source.lineage,
+            parentThreadId: ThreadId.make("parent"),
+            relationshipToParent: "fork",
+            sideChat: true,
+          },
+        },
+      }).request,
+    ).toBe("input");
+  });
+
+  it("raises a subagent's request on the parent without borrowing the parent's request id", () => {
+    expect(childApproval(null)).toEqual({ request: "approval", requestId: null });
+    // The parent's own questions come and go while the child's approval waits.
+    expect(
+      speak([
+        { threads: [login()] },
+        { threads: [login(childApproval(null))] },
+        { threads: [login(childApproval("question-1"))] },
+        { threads: [login(childApproval("question-2"))] },
+        { threads: [login(childApproval(null))] },
+      ]),
+    ).toEqual(["Needs approval: Fix login redirect"]);
   });
 });
