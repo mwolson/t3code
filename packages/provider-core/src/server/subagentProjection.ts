@@ -424,6 +424,7 @@ export function delegatedTaskProgress(
     readonly providerThreads: ReadonlyArray<
       Pick<OrchestrationV2ThreadProjection["providerThreads"][number], "pendingBackgroundTasks">
     >;
+    readonly waitingUserRequestCards?: ReadonlyArray<Pick<OrchestrationV2TurnItem, "runId">>;
   },
   options?: { readonly unsettled?: boolean },
 ) {
@@ -453,7 +454,8 @@ export function delegatedTaskProgress(
     projection.subagents.some(subagentHoldsCompletion) ||
     projection.providerThreads.some((thread) =>
       backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []),
-    );
+    ) ||
+    (projection.waitingUserRequestCards?.length ?? 0) > 0;
   const resultRun = workRuns
     .filter((run) => terminal(run.status) && (run.startedAt !== null || run.ordinal === 1))
     .toSorted((a, b) => (runRanAfter(a, b) ? -1 : runRanAfter(b, a) ? 1 : 0))[0];

@@ -895,9 +895,13 @@ export interface ProjectionStoreV2Shape {
   ) => Effect.Effect<
     ProjectionRecords<"runs" | "messages" | "subagents" | "providerThreads"> & {
       readonly runsFloor: OrchestrationV2Run | undefined;
+      readonly waitingUserRequestCards: ReadonlyArray<OrchestrationV2TurnItem>;
     },
     ProjectionStoreV2Error
   >;
+  readonly getWaitingUserRequestCards: (
+    threadId: ThreadId,
+  ) => Effect.Effect<ReadonlyArray<OrchestrationV2TurnItem>, ProjectionStoreV2Error>;
   readonly canStartQueuedRun: (
     threadId: ThreadId,
   ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
@@ -1909,24 +1913,30 @@ function secretRequestAsPendingInput(
 }
 
 /**
- * A secret card is answered while its agent waits in the run. A link card's
- * agent asked without waiting, so the card waits on the user after its run,
- * until the user writes in the thread again or a later run completes, either of
- * which moves past it. The shell SQL checks the later run in its link queries.
+ * Secret and link cards are asked without waiting, so they wait on the user
+ * after their run ends, until answered, closed, rolled back, or moved past by a later user message.
+ * A link card also expires when a later non-silent run completes.
  */
 const waitsOnUser = (
   item: OrchestrationV2TurnItem,
-  liveRunIds: ReadonlySet<RunId>,
+  rolledBackRunIds: ReadonlySet<RunId>,
   latestUserAuthoredMessageAt: DateTime.Utc | null,
   latestCompletedRunRequestedAt: DateTime.Utc | null,
 ) =>
   (item.type === "link_request" &&
-    linkCardStillAsks(item, latestUserAuthoredMessageAt) &&
-    linkCardStillAsks(item, latestCompletedRunRequestedAt)) ||
-  (item.type === "secret_request" && item.runId !== null && liveRunIds.has(item.runId));
+    (item.runId === null || !rolledBackRunIds.has(item.runId)) &&
+    userRequestCardStillAsks(item, latestUserAuthoredMessageAt) &&
+    userRequestCardStillAsks(item, latestCompletedRunRequestedAt)) ||
+  (item.type === "secret_request" &&
+    (item.runId === null || !rolledBackRunIds.has(item.runId)) &&
+    userRequestCardStillAsks(item, latestUserAuthoredMessageAt));
 
-const linkCardStillAsks = (item: OrchestrationV2TurnItem, movedOnAt: DateTime.Utc | null) =>
-  movedOnAt === null || !DateTime.isGreaterThan(movedOnAt, item.startedAt ?? item.updatedAt);
+const userRequestCardStillAsks = (
+  item: OrchestrationV2TurnItem,
+  latestUserAuthoredMessageAt: DateTime.Utc | null,
+) =>
+  latestUserAuthoredMessageAt === null ||
+  !DateTime.isGreaterThan(latestUserAuthoredMessageAt, item.startedAt ?? item.updatedAt);
 
 export function threadShellFromProjection(
   projection: OrchestrationV2ThreadProjection,
@@ -1954,7 +1964,9 @@ export function threadShellFromProjection(
   const activityRun =
     runs.filter(isActivityRunForShell).toSorted((left, right) => right.ordinal - left.ordinal)[0] ??
     null;
-  const liveRunIds = new Set(runs.filter(isActivityRunForShell).map((run) => run.id));
+  const rolledBackRunIds = new Set(
+    projection.runs.filter((run) => run.status === "rolled_back").map((run) => run.id),
+  );
   let pendingRuntimeRequest = pendingRuntimeRequestSummary(
     projection.runtimeRequests
       .filter((request) => request.status === "pending")
@@ -1990,7 +2002,7 @@ export function threadShellFromProjection(
             item.status === "waiting" &&
             waitsOnUser(
               item,
-              liveRunIds,
+              rolledBackRunIds,
               latestUserAuthoredMessageAt,
               latestCompletedRunRequestedAt,
             ),
@@ -7042,6 +7054,45 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         )
         .pipe(Effect.mapError(controlReadError(threadId)));
 
+    const selectWaitingUserRequestCards = (threadId: ThreadId) =>
+      sql<PayloadRow>`
+        SELECT card.payload_json
+        FROM orchestration_v2_projection_turn_items card
+          INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
+        WHERE card.thread_id = ${threadId}
+          AND card.type IN ('secret_request', 'link_request')
+          AND card.status = 'waiting'
+          AND (
+            card.run_id IS NULL OR NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runs r
+              WHERE r.run_id = card.run_id AND r.status = 'rolled_back'
+            )
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_messages message
+            WHERE message.thread_id = ${threadId} AND message.role = 'user'
+              AND json_extract(message.payload_json, '$.createdBy') = 'user'
+              AND NOT ${isIdleCompactionMessage("message")}
+              AND message.updated_at > COALESCE(
+                json_extract(card.payload_json, '$.startedAt'), card.updated_at
+              )
+          )
+          AND (
+            card.type <> 'link_request' OR NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runs later
+              WHERE later.thread_id = ${threadId} AND later.status = 'completed'
+                AND later.requested_at > COALESCE(
+                  json_extract(card.payload_json, '$.startedAt'), card.updated_at
+                )
+                AND NOT ${isSilentShellRun("later")}
+            )
+          )
+      `.pipe(Effect.flatMap(decodeRows(decodeTurnItemPayload, threadId)));
+
+    const getWaitingUserRequestCards: ProjectionStoreV2Shape["getWaitingUserRequestCards"] = (
+      threadId,
+    ) => selectWaitingUserRequestCards(threadId).pipe(Effect.mapError(controlReadError(threadId)));
+
     const getDelegatedChildControls: ProjectionStoreV2Shape["getDelegatedChildControls"] = (
       threadId,
       { taskIds, windowSize },
@@ -7054,6 +7105,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ["messages", "subagents", "providerThreads"],
               { messageRoles: ["user"], delegatedTaskMessagesOnly: true },
             );
+            const waitingUserRequestCards = yield* selectWaitingUserRequestCards(threadId);
             // Spells migration 84's order and predicate so the window walks that index.
             const windowRows = yield* sql<PayloadRow & { readonly completed_at: string | null }>`
               SELECT payload_json, completed_at FROM orchestration_v2_projection_runs
@@ -7114,6 +7166,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ...records,
               runs: [...runs.values()].toSorted((a, b) => a.ordinal - b.ordinal),
               runsFloor: floor,
+              waitingUserRequestCards,
             };
           }),
         )
@@ -9244,15 +9297,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ) AS pending_request_payload_json,
               (
                 SELECT secret.payload_json
-                -- Keep runs outermost so completed history is never scanned for a pending secret.
-                FROM orchestration_v2_projection_runs r
-                  INDEXED BY orchestration_v2_projection_runs_thread_status_idx
-                CROSS JOIN orchestration_v2_projection_turn_items secret
-                  INDEXED BY orchestration_v2_projection_turn_items_thread_run_idx
-                WHERE r.thread_id = t.thread_id
-                  AND r.status IN ('preparing', 'starting', 'running', 'waiting')
-                  AND secret.thread_id = t.thread_id AND secret.run_id = r.run_id
+                FROM orchestration_v2_projection_turn_items secret
+                  INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
+                WHERE secret.thread_id = t.thread_id
                   AND secret.type = 'secret_request' AND secret.status = 'waiting'
+                  AND (
+                    secret.run_id IS NULL OR NOT EXISTS (
+                      SELECT 1 FROM orchestration_v2_projection_runs r
+                      WHERE r.run_id = secret.run_id AND r.status = 'rolled_back'
+                    )
+                  )
                 ORDER BY secret.updated_at DESC, secret.turn_item_id DESC
                 LIMIT 1
               ) AS pending_secret_request_payload_json,
@@ -9697,6 +9751,28 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 WHERE request.thread_id = t.thread_id AND request.status = 'pending'
               )
               AND NOT EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_turn_items secret
+                  INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
+                WHERE secret.thread_id = t.thread_id
+                  AND secret.type = 'secret_request' AND secret.status = 'waiting'
+                  AND (
+                    secret.run_id IS NULL OR NOT EXISTS (
+                      SELECT 1 FROM orchestration_v2_projection_runs r
+                      WHERE r.run_id = secret.run_id AND r.status = 'rolled_back'
+                    )
+                  )
+                  -- userRequestCardStillAsks: once the user writes after the card, it stops asking.
+                  AND NOT EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_messages message
+                    WHERE message.thread_id = t.thread_id AND message.role = 'user'
+                      AND json_extract(message.payload_json, '$.createdBy') = 'user'
+                      AND NOT ${isIdleCompactionMessage("message")}
+                      AND message.updated_at > COALESCE(
+                        json_extract(secret.payload_json, '$.startedAt'), secret.updated_at
+                      )
+                  )
+              )
+              AND NOT EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_turn_items link
                   INDEXED BY orchestration_v2_projection_turn_items_waiting_link_idx
                 WHERE link.thread_id = t.thread_id
@@ -9946,10 +10022,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             : yield* decodeTurnItemPayload(row.pending_link_request_payload_json),
         ]
           .filter((item) => item !== null)
-          .filter(
-            (item) =>
-              item.type !== "link_request" || linkCardStillAsks(item, latestUserAuthoredMessageAt),
-          );
+          .filter((item) => userRequestCardStillAsks(item, latestUserAuthoredMessageAt));
         let pendingRuntimeRequest =
           row.pending_request_payload_json !== null
             ? pendingRuntimeRequestSummary(
@@ -10451,6 +10524,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               SELECT link_request.thread_id FROM orchestration_v2_projection_turn_items link_request
               WHERE link_request.type = 'link_request' AND link_request.status = 'waiting'
             )
+            OR EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_turn_items secret_request
+                INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
+              WHERE secret_request.thread_id = t.thread_id
+                AND secret_request.type = 'secret_request' AND secret_request.status = 'waiting'
+            )
             OR t.thread_id IN (
               SELECT provider_thread.thread_id
               FROM orchestration_v2_projection_provider_threads provider_thread
@@ -10791,6 +10870,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getCheckpointRollbackContext: readOnReader(getCheckpointRollbackContext),
       getRunMessage: readOnReader(getRunMessage),
       getDelegatedChildControls: readOnReader(getDelegatedChildControls),
+      getWaitingUserRequestCards: readOnReader(getWaitingUserRequestCards),
       getRun: readOnReader(getRun),
       canStartQueuedRun: readOnReader(canStartQueuedRun),
       getHeldQueuedRuns: readOnReader(getHeldQueuedRuns),
