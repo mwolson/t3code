@@ -2202,6 +2202,7 @@ export function threadShellFromProjection(
     turnItems: projection.turnItems,
     activeProviderThreadId: projection.thread.activeProviderThreadId,
     runs,
+    subagents: projection.subagents,
     pullRequests: projection.thread.pullRequests,
   });
   const runningSubagentCount = deriveRunningSubagentCount({
@@ -5104,6 +5105,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 }
                 -- Queued or cancelled turns must not hide the latest actual session.
                 OR run_id = ${latestTodoList?.run_id ?? null}
+                OR (
+                  status <> 'rolled_back'
+                  AND json_extract(payload_json, '$.delegatedCompletion.disposition') = 'open'
+                  AND json_extract(payload_json, '$.delegatedCompletion.delivery.messageId') IS NOT NULL
+                )
                 OR run_id = (
                   SELECT run_id FROM orchestration_v2_projection_runs
                   WHERE thread_id = ${threadId}
@@ -5260,6 +5266,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               UNION ALL
               SELECT rowid FROM orchestration_v2_projection_subagents
               WHERE parent_node_id IN (SELECT value FROM json_each(${cohortNodeIds}))
+              UNION ALL
+              SELECT rowid FROM orchestration_v2_projection_subagents
+              WHERE thread_id = ${threadId}
+                AND origin = 'app_owned'
+                AND status IN ('completed', 'interrupted', 'failed', 'cancelled')
+                AND completion_delivery_state IN ('claimed', 'pending')
+                AND run_id IN (
+                  SELECT run_id FROM orchestration_v2_projection_runs
+                  WHERE thread_id = ${threadId}
+                    AND status <> 'rolled_back'
+                    AND json_extract(payload_json, '$.delegatedCompletion.disposition') = 'open'
+                    AND json_extract(payload_json, '$.delegatedCompletion.delivery.messageId') IS NOT NULL
+                )
             )
               -- Unary + keeps the thread check on the selected rows instead of the whole thread.
               AND +thread_id = ${threadId}
