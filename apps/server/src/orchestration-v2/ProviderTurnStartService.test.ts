@@ -2988,11 +2988,77 @@ effectIt.effect("fails the run without a retry when the provider needs sign-in",
         status: "failed",
         failure: {
           class: "provider_error",
-          message: "Failed to open antigravity provider session new-provider-session.",
+          message:
+            "The provider session could not be opened. Check that the provider is installed and signed in, then retry the turn.",
         },
       },
     ]);
   }),
+);
+
+effectIt.effect(
+  "surfaces curated cause or category messages when opening a provider session fails",
+  () =>
+    Effect.gen(function* () {
+      const timeoutMessage = "Codex app-server did not answer initialize within 30 seconds.";
+      const timeoutHarness = makeLocalCommandHarness({
+        text: "Continue",
+        openFailure: new ProviderAdapter.ProviderAdapterOpenSessionError({
+          driver: ProviderDriverKind.make("codex"),
+          providerSessionId: ProviderSessionId.make(
+            "provider-session:provider-instance:codex:shared",
+          ),
+          cause: new ProviderAdapter.ProviderAdapterEventStreamError({
+            driver: ProviderDriverKind.make("codex"),
+            providerSessionId: ProviderSessionId.make(
+              "provider-session:provider-instance:codex:shared",
+            ),
+            cause: {
+              _tag: "CodexAppServerInitializeTimeoutError",
+              message: timeoutMessage,
+            },
+          }),
+        }),
+      });
+
+      yield* timeoutHarness.start;
+
+      expect(timeoutHarness.projection().turnItems).toMatchObject([
+        {
+          type: "error",
+          status: "failed",
+          failure: {
+            class: "provider_error",
+            message: timeoutMessage,
+          },
+        },
+      ]);
+
+      const opaqueHarness = makeLocalCommandHarness({
+        text: "Continue",
+        openFailure: new ProviderAdapter.ProviderAdapterOpenSessionError({
+          driver: ProviderDriverKind.make("codex"),
+          providerSessionId: ProviderSessionId.make(
+            "provider-session:provider-instance:codex:shared",
+          ),
+          cause: new Error("private spawn detail"),
+        }),
+      });
+
+      yield* opaqueHarness.start;
+
+      expect(opaqueHarness.projection().turnItems).toMatchObject([
+        {
+          type: "error",
+          status: "failed",
+          failure: {
+            class: "provider_error",
+            message:
+              "The provider session could not be opened. Check that the provider is installed and signed in, then retry the turn.",
+          },
+        },
+      ]);
+    }),
 );
 
 effectIt.effect("fails the run instead of replacing a native thread another client holds", () =>

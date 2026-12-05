@@ -84,7 +84,7 @@ import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import { endRunlessRootTurns } from "@t3tools/provider-core/server/subagentProjection";
 import {
   ContextHandoffBackgroundWorkError,
-  knownProviderFailureMessage,
+  curatedProviderFailureMessage,
   makeProviderFailure,
 } from "@t3tools/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
@@ -381,7 +381,7 @@ const START_GAVE_UP_MESSAGE =
 const startFailureMessage = (error: Error): string => {
   const nestedCause = "cause" in error ? error.cause : undefined;
   return (
-    knownProviderFailureMessage(error) ??
+    curatedProviderFailureMessage(error) ??
     (nestedCause instanceof Error
       ? nestedCause.message
       : typeof nestedCause === "string"
