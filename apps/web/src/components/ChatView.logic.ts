@@ -1676,6 +1676,7 @@ export function deriveThreadPendingBackgroundTasks(
     activeProviderThreadId: projection.thread.activeProviderThreadId,
     hasActiveRun: false,
     runs: projection.runs,
+    subagents: projection.subagents,
     pullRequests: projection.thread.pullRequests,
   });
 }
