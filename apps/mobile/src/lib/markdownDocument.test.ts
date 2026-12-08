@@ -26,3 +26,14 @@ describe("bare URLs next to CJK text", () => {
     },
   );
 });
+
+describe("bare local paths with spaces", () => {
+  it("wraps bare spaced POSIX and Windows image paths for the native renderer", () => {
+    expect(
+      render("![Flaming Star](/home/user/Photos/Flaming Star Nebula (IC 405) - close-up.png)"),
+    ).toBe("![Flaming Star](</home/user/Photos/Flaming Star Nebula (IC 405) - close-up.png>)");
+    expect(render(String.raw`![Win](C:\Users\me\My Photos\shot (1).png)`)).toBe(
+      String.raw`![Win](<C:\\Users\\me\\My Photos\\shot (1).png>)`,
+    );
+  });
+});

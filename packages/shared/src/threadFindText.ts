@@ -18,6 +18,7 @@ import {
   extractMarkdownLinkHrefs,
   extractInlineCodeSpans,
   inlineCodeFilePathCandidate,
+  normalizeMarkdownSpacedFileDestinations,
   resolveMarkdownFileLink,
   shouldRenderMarkdownImageAsFileLink,
 } from "./markdownLinks.ts";
@@ -139,7 +140,8 @@ function markdownThreadFindText(
       ? insightBreaksProcessor
       : insightProcessor
     : processor;
-  const tree = renderer.runSync(renderer.parse(markdown), markdown);
+  const normalized = normalizeMarkdownSpacedFileDestinations(markdown);
+  const tree = renderer.runSync(renderer.parse(normalized), normalized);
   const paths = [
     ...extractMarkdownLinkHrefs(renderCodexInlineDirectivesAsMarkdown(markdown, { gfm: true })).map(
       (href) => encodeMarkdownLinkBoundaryWhitespace(decodeMarkdownLinkEscapes(href), true),

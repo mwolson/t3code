@@ -50,7 +50,7 @@ export function parseFileUrlHref(
 
 // URL parsing keeps a literal `%` (`100%/`), which would stop the escapes beside it decoding.
 // A path that still cannot decode (`%FF`) keeps its original spelling for callers' fallback.
-function quoteStrayPercents(path: string): string {
+export function quoteStrayPercents(path: string): string {
   const quoted = path.replace(/%(?![0-9A-Fa-f]{2})/g, "%25");
   try {
     decodeURIComponent(quoted);

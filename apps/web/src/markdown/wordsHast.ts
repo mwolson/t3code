@@ -14,7 +14,10 @@ import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-m
 import { resolveChangeRequestMediaUrl } from "@t3tools/client-runtime/pull-request-references";
 import { expandIndentedCodeTabs } from "@t3tools/shared/markdownListIndentation";
 import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
-import { absoluteFilePathMatches } from "@t3tools/shared/markdownLinks";
+import {
+  absoluteFilePathMatches,
+  rewriteMarkdownSpacedFileDestinations,
+} from "@t3tools/shared/markdownLinks";
 import {
   rehypeNormalizeLocalFileLinks,
   rehypePreserveImageSourceMeta,
@@ -1449,8 +1452,9 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
         ? { skipHtml: true }
         : { escapeHtml: options.escapeHtml }),
   };
-  const insights = options.insights ? insightSource(text, renderOptions) : null;
-  const source = insights?.source ?? text;
+  const spaced = rewriteMarkdownSpacedFileDestinations(text);
+  const insights = options.insights ? insightSource(spaced.text, renderOptions) : null;
+  const source = insights?.source ?? spaced.text;
   const tree = insights?.tree ?? parse(source, renderOptions);
   let documentDefinitions: string[] | undefined;
   const walk: Walk = {
@@ -1482,6 +1486,10 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
     restorePositions(hast, insights.toOriginal);
     // Stashed math sits outside the tree, and its wrapper copies the offsets when restored.
     restorePositions({ type: "root", children: [...walk.math.values()] }, insights.toOriginal);
+  }
+  if (spaced.toOriginal) {
+    restorePositions(hast, spaced.toOriginal);
+    restorePositions({ type: "root", children: [...walk.math.values()] }, spaced.toOriginal);
   }
   if (walk.math.size > 0) restoreMath(hast, walk.math);
   if (extensions.footnotes) applyFootnoteMode(hast, extensions.footnotes);
