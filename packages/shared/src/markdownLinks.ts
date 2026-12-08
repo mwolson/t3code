@@ -12,6 +12,7 @@ import {
   type FilePathPosition,
   formatFilePathPosition,
   parseFileUrlHref,
+  quoteStrayPercents,
   resolveMarkdownLinkPath,
   resolvePathLinkTarget,
   splitFilePathPosition,
@@ -392,7 +393,7 @@ export function markdownDestinationHostPath(source: string): string | null {
       : stripSlashPrefixedWindowsDrive(safeDecodeURIComponent(target.path));
   }
   return stripSlashPrefixedWindowsDrive(
-    safeDecodeURIComponent(splitMarkdownLinkSearchAndHash(source).path),
+    safeDecodeURIComponent(quoteStrayPercents(splitMarkdownLinkSearchAndHash(source).path)),
   );
 }
 
@@ -584,8 +585,9 @@ export function parseMarkdownFileLink(href: string): FilePathPosition | null {
     ? parseFileUrlHref(normalized)
     : null;
   const source = fileUrl ?? splitMarkdownLinkSearchAndHash(normalized);
+  const rawPath = trimAscii(source.path);
   const path = stripSlashPrefixedWindowsDrive(
-    safeDecodeURIComponent(trimAscii(source.path)).replace(
+    safeDecodeURIComponent(fileUrl ? rawPath : quoteStrayPercents(rawPath)).replace(
       STRAY_INVISIBLE_ABSOLUTE_PATH_PREFIX,
       "",
     ),
@@ -1074,11 +1076,110 @@ function linkScanSource(text: string) {
   return { markdown: blanked + text.slice(copied), boundaries };
 }
 
+const SPACED_FILE_DESTINATION_ROOT_PATTERN =
+  /^(?:\/|~[\\/]|[A-Za-z]:[\\/]|\\\\|\.{1,2}[\\/]|file:)/i;
+const MAY_HAVE_SPACED_FILE_DESTINATION =
+  /\]\([ \t]*(?:\/|~[\\/]|[A-Za-z]:[\\/]|\\\\|\.{1,2}[\\/]|file:)[^ \r\n<>]* /i;
+const TRAILING_DOUBLE_QUOTED_TITLE_PATTERN = /[ \t]+"(?:\\.|[^"\\\r\n])*"$/;
+const ODD_TRAILING_BACKSLASH_PATTERN = /(?:^|[^\\])(?:\\\\)*\\$/;
+
+function isSpacedFileDestination(candidate: string): boolean {
+  if (!candidate.includes(" ") || ODD_TRAILING_BACKSLASH_PATTERN.test(candidate)) return false;
+  if (ELIDED_PATH_SEGMENT_PATTERN.test(candidate)) return false;
+  if (/^file:/i.test(candidate)) {
+    const parsed = parseFileUrlHref(candidate);
+    return parsed !== null && parsed.path.length > 1;
+  }
+  const { path: pathWithoutHash, hash } = splitMarkdownLinkSearchAndHash(candidate);
+  const position = splitFilePathPosition(pathWithoutHash, hash);
+  const path = position.path;
+  if (path.length === 0 || ELIDED_PATH_SEGMENT_PATTERN.test(path)) return false;
+  const hasPosition = position.line !== undefined;
+  if (isWindowsAbsolutePath(path)) return true;
+  if (RELATIVE_PATH_PREFIX_PATTERN.test(path)) {
+    if (path.endsWith("/")) return true;
+    const basename = path.slice(path.lastIndexOf("/") + 1);
+    return (
+      hasPosition || FILE_EXTENSION_PATTERN.test(basename) || EXTENSIONLESS_FILE_NAMES.has(basename)
+    );
+  }
+  if (!path.startsWith("/")) return false;
+  if (POSIX_FILE_ROOT_PREFIXES.some((prefix) => path.startsWith(prefix))) {
+    const firstSpace = path.indexOf(" ");
+    const foldersBeforeSpace = path.slice(1, firstSpace).split("/").slice(0, -1);
+    return !foldersBeforeSpace.some((folder) => folder === "bin" || folder === "sbin");
+  }
+  const lastSlash = path.lastIndexOf("/");
+  if (lastSlash <= 0) return false;
+  if (path.endsWith("/")) return true;
+  const basename = path.slice(lastSlash + 1);
+  return (
+    hasPosition || FILE_EXTENSION_PATTERN.test(basename) || EXTENSIONLESS_FILE_NAMES.has(basename)
+  );
+}
+
+function scanSpacedFileDestination(
+  markdown: string,
+  start: number,
+): { readonly hrefStart: number; readonly hrefEnd: number; readonly end: number } | null {
+  if (markdown[start] !== "(") return null;
+  let hrefStart = start + 1;
+  while (markdown[hrefStart] === " " || markdown[hrefStart] === "\t") hrefStart += 1;
+  const head = markdown.slice(hrefStart, hrefStart + 6);
+  if (!SPACED_FILE_DESTINATION_ROOT_PATTERN.test(head)) return null;
+  const isWindows = isWindowsAbsolutePath(head);
+  let depth = 0;
+  let hasSpace = false;
+  let index = hrefStart;
+  while (index < markdown.length) {
+    const char = markdown[index]!;
+    const code = char.charCodeAt(0);
+    if (char === "<" || char === ">" || code < 0x20 || code === 0x7f) return null;
+    if (char === "\\" && !isWindows && /[()\\]/.test(markdown[index + 1] ?? "")) {
+      index += 2;
+      continue;
+    }
+    if (char === "(") {
+      if (depth === MAX_BARE_DESTINATION_PAREN_DEPTH) return null;
+      depth += 1;
+    } else if (char === ")") {
+      if (depth === 0) break;
+      depth -= 1;
+    } else if (char === " ") {
+      hasSpace = true;
+    }
+    index += 1;
+  }
+  if (markdown[index] !== ")" || !hasSpace) return null;
+  let hrefEnd = index;
+  while (hrefEnd > hrefStart && (markdown[hrefEnd - 1] === " " || markdown[hrefEnd - 1] === "\t")) {
+    hrefEnd -= 1;
+  }
+  const raw = markdown.slice(hrefStart, hrefEnd);
+  if (raw.endsWith('"')) {
+    const titleMatch = TRAILING_DOUBLE_QUOTED_TITLE_PATTERN.exec(raw);
+    if (titleMatch !== null) {
+      const beforeTitle = raw.slice(0, titleMatch.index);
+      if (isSpacedFileDestination(beforeTitle)) {
+        return { hrefStart, hrefEnd: hrefStart + titleMatch.index, end: index + 1 };
+      }
+    }
+  }
+  return isSpacedFileDestination(raw) ? { hrefStart, hrefEnd, end: index + 1 } : null;
+}
+
 // Labels may nest balanced brackets (`[the [docs] guide](...)`), and the composer escapes them
 // (`[\[id\].tsx](...)`), so `\[` and `\]` never count. A blank line ends the paragraph and its labels.
 function visitLinkTails(
   text: string,
-  visit?: (href: string, from: number, to: number, start: number, image: boolean) => void,
+  visit?: (
+    href: string,
+    from: number,
+    to: number,
+    start: number,
+    image: boolean,
+    spaced?: { readonly hrefStart: number; readonly hrefEnd: number },
+  ) => void,
   visitCode?: (start: number, end: number) => void,
 ) {
   const { markdown, boundaries } = linkScanSource(text);
@@ -1124,13 +1225,16 @@ function visitLinkTails(
       const opener = openers.pop()!;
       const image = opener.generation === undefined;
       if (!image && opener.generation !== generation) continue;
-      const destination = scanDestination(match.index + 1);
+      const standard = scanDestination(match.index + 1);
+      const spaced =
+        standard === null ? scanSpacedFileDestination(markdown, match.index + 1) : null;
+      const destination = standard ?? spaced;
       if (!destination || destination.end > nextBoundary) continue;
       // Deactivate older links without dropping enclosing image labels.
       if (!image) generation++;
       bracket.lastIndex = destination.end;
       const href = markdown.slice(destination.hrefStart, destination.hrefEnd);
-      visit?.(href, match.index + 1, destination.end, opener.start, image);
+      visit?.(href, match.index + 1, destination.end, opener.start, image, spaced ?? undefined);
     }
   }
 }
@@ -1208,6 +1312,56 @@ export function escapeFileLinkDollars(
     return offset - lo * (dollar.length - 1);
   };
   return { source: source + text.slice(cursor), toOriginal };
+}
+
+/**
+ * Wraps CommonMark-invalid bare local file destinations that contain spaces in `<...>` so every
+ * client and server parser reads them as links or images. Valid CommonMark destinations stay untouched.
+ */
+export function rewriteMarkdownSpacedFileDestinations(text: string): {
+  readonly text: string;
+  readonly toOriginal?: (offset: number) => number;
+} {
+  if (!text.includes("](") || !MAY_HAVE_SPACED_FILE_DESTINATION.test(text)) return { text };
+  const ranges: Array<{ readonly hrefStart: number; readonly hrefEnd: number }> = [];
+  visitLinkTails(
+    normalizeLoneCarriageReturns(text),
+    (_href, _from, _to, _start, _image, spaced) => {
+      if (spaced) ranges.push(spaced);
+    },
+  );
+  if (ranges.length === 0) return { text };
+  let out = "";
+  let cursor = 0;
+  // Sorted rewritten-string indices where `<` and `>` were inserted.
+  const insertions: number[] = [];
+  for (const { hrefStart, hrefEnd } of ranges) {
+    out += text.slice(cursor, hrefStart);
+    insertions.push(out.length);
+    out += "<";
+    out += text.slice(hrefStart, hrefEnd);
+    insertions.push(out.length);
+    out += ">";
+    cursor = hrefEnd;
+  }
+  out += text.slice(cursor);
+  return {
+    text: out,
+    toOriginal: (offset: number) => {
+      let low = 0;
+      let high = insertions.length;
+      while (low < high) {
+        const mid = (low + high) >>> 1;
+        if (insertions[mid]! < offset) low = mid + 1;
+        else high = mid;
+      }
+      return offset - low;
+    },
+  };
+}
+
+export function normalizeMarkdownSpacedFileDestinations(text: string): string {
+  return rewriteMarkdownSpacedFileDestinations(text).text;
 }
 
 export function extractMarkdownLinkHrefs(text: string): string[] {

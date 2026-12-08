@@ -9,6 +9,7 @@ import {
   isInlineCodeFileLink,
   maskMultilineCodeSpans,
   normalizeMarkdownLinkDestination,
+  normalizeMarkdownSpacedFileDestinations,
   parseMarkdownFileLink,
   visitMarkdownLines,
 } from "@t3tools/shared/markdownLinks";
@@ -663,14 +664,15 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
   if (!markdown.includes("![") && !/<img\b/i.test(markdown)) {
     return [{ kind: "markdown", line: 0, text: markdown }];
   }
-  const rawLines = markdown.split(/\r?\n/);
-  const scan = mediaScanSource(markdown);
-  const scanLines = scan === markdown ? rawLines : scan.split(/\r?\n/);
+  const normalized = normalizeMarkdownSpacedFileDestinations(markdown);
+  const rawLines = normalized.split(/\r?\n/);
+  const scan = mediaScanSource(normalized);
+  const scanLines = scan === normalized ? rawLines : scan.split(/\r?\n/);
   const definitions = markdown.includes("]:")
     ? collectReferenceDefinitions(scanLines)
     : new Map<string, string>();
   // A list continuation can have just two spaces and no marker of its own.
-  if (scan !== markdown) {
+  if (scan !== normalized) {
     visitMarkdownLines(scan, (_line, _start, _code, _boundary, containerLine) => {
       if (containerLine !== undefined && scanLines[containerLine] !== rawLines[containerLine]) {
         scanLines[containerLine] = "";
@@ -726,7 +728,7 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
  */
 export function extractInlineMarkdownImageUrls(markdown: string): ReadonlyArray<string> {
   if (!markdown.includes("![") && !/<img\b/i.test(markdown)) return [];
-  const scan = mediaScanSource(markdown);
+  const scan = mediaScanSource(normalizeMarkdownSpacedFileDestinations(markdown));
   const definitions = markdown.includes("]:")
     ? collectReferenceDefinitions(scan.split(/\r?\n/))
     : new Map<string, string>();
@@ -772,7 +774,8 @@ export function rewriteInlineMarkdownImageUrls(
   if (!hasHtmlImage && ((!videos?.size && replacements.size === 0) || !markdown.includes("!["))) {
     return markdown;
   }
-  const scan = mediaScanSource(markdown);
+  const normalized = normalizeMarkdownSpacedFileDestinations(markdown);
+  const scan = mediaScanSource(normalized);
   const definitions = markdown.includes("]:")
     ? collectReferenceDefinitions(scan.split(/\r?\n/))
     : new Map<string, string>();
@@ -853,13 +856,13 @@ export function rewriteInlineMarkdownImageUrls(
   let cursor = 0;
   visitMarkdownLines(scan, (line, start, code, _boundary, containerLine) => {
     if (code || (!line.includes("![") && !/<img\b/i.test(line))) return;
-    const source = scan === markdown ? line : markdown.slice(start, start + line.length);
+    const source = scan === normalized ? line : normalized.slice(start, start + line.length);
     const rewritten = rewriteLine(line, source, containerLine !== undefined);
     if (rewritten === source) return;
-    out += markdown.slice(cursor, start) + rewritten;
+    out += normalized.slice(cursor, start) + rewritten;
     cursor = start + line.length;
   });
-  const result = cursor === 0 ? markdown : out + markdown.slice(cursor);
+  const result = cursor === 0 ? normalized : out + normalized.slice(cursor);
   return videos?.size && (hasHtmlImage || replacements.size)
     ? rewriteInlineMarkdownImageUrls(result, replacements)
     : result;
