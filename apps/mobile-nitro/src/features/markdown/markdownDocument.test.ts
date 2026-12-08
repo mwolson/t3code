@@ -98,6 +98,25 @@ describe("markdownParts", () => {
       { kind: "markdown", line: 1, text: "Next line" },
     ]);
   });
+
+  it("splits bare spaced local image paths with balanced parentheses", () => {
+    const markdown =
+      "![Close-up](/home/user/Photos/Flaming Star Nebula (IC 405) - close-up.png)\n- ![Nested](/home/user/2026-12-07 mosaic.jpg)";
+    expect(markdownParts(markdown)).toEqual([
+      {
+        kind: "image",
+        line: 0,
+        image: {
+          alt: "Close-up",
+          url: "/home/user/Photos/Flaming Star Nebula (IC 405) - close-up.png",
+        },
+      },
+      { kind: "markdown", line: 1, text: "- ![Nested](</home/user/2026-12-07 mosaic.jpg>)" },
+    ]);
+    expect(extractInlineMarkdownImageUrls("- ![Nested](/home/user/2026-12-07 mosaic.jpg)")).toEqual(
+      ["/home/user/2026-12-07 mosaic.jpg"],
+    );
+  });
 });
 
 describe("inline markdown image extraction and rewriting", () => {

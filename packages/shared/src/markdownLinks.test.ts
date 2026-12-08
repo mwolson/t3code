@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 import { serializeComposerFileLink } from "./composerTrigger.ts";
 import {
+  classifyMarkdownImageSource,
   extractInlineCodeSpans,
   extractMarkdownLinkHrefs,
+  normalizeMarkdownSpacedFileDestinations,
   resolveMarkdownFileLinkTarget,
 } from "./markdownLinks.ts";
 
@@ -110,6 +112,57 @@ describe("parseMarkdownFileLink", () => {
       line: 42,
       endLine: 64,
     });
+  });
+
+  it("decodes %20 alongside a literal % in local destinations", () => {
+    expect(classifyMarkdownImageSource("/home/user/100%%20real.png")).toEqual({
+      _tag: "WorkspaceFile",
+      path: "/home/user/100% real.png",
+    });
+    expect(parseMarkdownFileLink("/home/user/100%%20notes.md")?.path).toBe(
+      "/home/user/100% notes.md",
+    );
+  });
+});
+
+describe("normalizeMarkdownSpacedFileDestinations", () => {
+  it.each([
+    [
+      "![Close-up](/home/user/Photos/Flaming Star Nebula (IC 405) - close-up.png)",
+      "![Close-up](</home/user/Photos/Flaming Star Nebula (IC 405) - close-up.png>)",
+    ],
+    [
+      '![Mosaic](/home/user/Photos/2026-12-07 mosaic.jpg "Full view")',
+      '![Mosaic](</home/user/Photos/2026-12-07 mosaic.jpg> "Full view")',
+    ],
+    [
+      String.raw`![Win](C:\Users\me\My Photos\shot (1).png)`,
+      String.raw`![Win](<C:\Users\me\My Photos\shot (1).png>)`,
+    ],
+    [
+      "[Notes](file:///home/user/Field notes.md) and ![Rel](./My Shots/a b.png)",
+      "[Notes](<file:///home/user/Field notes.md>) and ![Rel](<./My Shots/a b.png>)",
+    ],
+  ])("wraps bare spaced local destinations in %s", (markdown, expected) => {
+    expect(normalizeMarkdownSpacedFileDestinations(markdown)).toBe(expected);
+  });
+
+  it.each([
+    '![Title](/home/user/shot.png "My title")',
+    "[Slash](/help me)",
+    "[Command](/usr/bin/python3 -m venv)",
+    "`![Code](/home/user/my shot.png)`",
+    "```md\n![Fence](/home/user/my shot.png)\n```",
+  ])("leaves valid CommonMark, non-file text, and code untouched: %s", (markdown) => {
+    expect(normalizeMarkdownSpacedFileDestinations(markdown)).toBe(markdown);
+  });
+
+  it("extracts hrefs from bare spaced local file links", () => {
+    expect(
+      extractMarkdownLinkHrefs(
+        "See [Field notes](/home/user/My Photos/Field notes.md) and ![Shot](/home/user/2026-12-07 mosaic.jpg).",
+      ),
+    ).toEqual(["/home/user/My Photos/Field notes.md", "/home/user/2026-12-07 mosaic.jpg"]);
   });
 });
 
