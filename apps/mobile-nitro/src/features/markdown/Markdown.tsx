@@ -1,3 +1,4 @@
+import { normalizeMarkdownSpacedFileDestinations } from "@t3tools/shared/markdownLinks";
 import { msg } from "gt-i18n";
 import { T3MarkdownView } from "app-t3markdown";
 import { memo, type ReactNode, useCallback, useLayoutEffect, useState } from "react";
@@ -69,7 +70,9 @@ const NativeMarkdown = registerView("T3MarkdownView", () => new T3MarkdownView()
 
 // Only the iOS renderer parses with md4c; Android's links bare URLs itself.
 const preparedForRenderer = (text: string, windowsDrivePaths: boolean | undefined) =>
-  preparedMarkdown(text, Platform.OS === "ios", windowsDrivePaths);
+  normalizeMarkdownSpacedFileDestinations(
+    preparedMarkdown(text, Platform.OS === "ios", windowsDrivePaths),
+  );
 
 let prewarmHost: T3MarkdownView | null = null;
 
