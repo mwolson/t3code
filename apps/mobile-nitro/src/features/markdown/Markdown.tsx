@@ -1,3 +1,4 @@
+import { normalizeMarkdownSpacedFileDestinations } from "@t3tools/shared/markdownLinks";
 import { msg } from "gt-i18n";
 import { T3MarkdownView } from "app-t3markdown";
 import { memo, type ReactNode, useCallback, useLayoutEffect, useState } from "react";
@@ -88,10 +89,11 @@ function preparedForRenderer(
   // A user bubble shows its math as written.
   const text =
     Platform.OS === "ios" && variant !== "userBubble" ? markdownWithWholeMath(source) : source;
-  const preparedText =
+  const preparedText = normalizeMarkdownSpacedFileDestinations(
     variant === "forge"
       ? markdownWithoutFileLinks(text, Platform.OS === "ios")
-      : preparedMarkdown(text, Platform.OS === "ios", windowsDrivePaths);
+      : preparedMarkdown(text, Platform.OS === "ios", windowsDrivePaths),
+  );
   return {
     preparedText,
     fileLinks: variant === "forge" ? "" : markdownLinksJson(preparedText, fileLinkColor(theme)),

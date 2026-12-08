@@ -23,7 +23,11 @@ import {
 } from "@t3tools/shared/markdownGithubAlerts";
 import { parseUrl } from "@t3tools/shared/url";
 import { isWindowsDrivePath } from "@t3tools/shared/path";
-import { absoluteFilePathMatches, literalFileLinkLabel } from "@t3tools/shared/markdownLinks";
+import {
+  absoluteFilePathMatches,
+  literalFileLinkLabel,
+  rewriteMarkdownSpacedFileDestinations,
+} from "@t3tools/shared/markdownLinks";
 import {
   rehypeNormalizeLocalFileLinks,
   rehypePreserveImageSourceMeta,
@@ -2071,9 +2075,10 @@ function chatHast(tree: Root, walk: Walk, normalizeMath = walk.options.mathSearc
 export function wordsHast(markdown: string, options: WordsHastOptions): Root {
   const { extensions } = options;
   const text = options.questions === true ? blankCodexQuestionFences(markdown) : markdown;
+  const spaced = rewriteMarkdownSpacedFileDestinations(text);
   const renderOptions = wordsOptions(options);
-  const insights = options.insights ? insightSource(text, renderOptions) : null;
-  const source = insights?.source ?? text;
+  const insights = options.insights ? insightSource(spaced.text, renderOptions) : null;
+  const source = insights?.source ?? spaced.text;
   const walk = walks(source, options, renderOptions, insights?.marker)();
   const hast = chatHast(insights?.tree ?? parse(source, renderOptions), walk);
   if (insights) {
@@ -2082,6 +2087,13 @@ export function wordsHast(markdown: string, options: WordsHastOptions): Root {
     restorePositions(
       { type: "root", children: [...walk.math.values()].map((entry) => entry.svg) },
       insights.toOriginal,
+    );
+  }
+  if (spaced.toOriginal) {
+    restorePositions(hast, spaced.toOriginal);
+    restorePositions(
+      { type: "root", children: [...walk.math.values()].map((entry) => entry.svg) },
+      spaced.toOriginal,
     );
   }
   if (walk.math.size > 0) restoreMath(hast, walk.math);
