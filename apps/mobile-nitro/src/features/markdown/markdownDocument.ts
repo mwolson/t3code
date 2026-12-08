@@ -6,6 +6,7 @@ import {
   INLINE_CODE_FILE_LINK_REGEX,
   inlineCodeFilePathCandidate,
   normalizeMarkdownLinkDestination,
+  normalizeMarkdownSpacedFileDestinations,
   parseMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
 
@@ -640,7 +641,7 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
   if (!markdown.includes("![") && !/<img\b/i.test(markdown)) {
     return [{ kind: "markdown", line: 0, text: markdown }];
   }
-  const rawLines = markdown.split(/\r?\n/);
+  const rawLines = normalizeMarkdownSpacedFileDestinations(markdown).split(/\r?\n/);
   const definitions = markdown.includes("]:")
     ? collectReferenceDefinitions(rawLines)
     : new Map<string, string>();
@@ -693,7 +694,7 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
  */
 export function extractInlineMarkdownImageUrls(markdown: string): ReadonlyArray<string> {
   if (!markdown.includes("![") && !/<img\b/i.test(markdown)) return [];
-  const rawLines = markdown.split(/\r?\n/);
+  const rawLines = normalizeMarkdownSpacedFileDestinations(markdown).split(/\r?\n/);
   const definitions = markdown.includes("]:")
     ? collectReferenceDefinitions(rawLines)
     : new Map<string, string>();
@@ -750,7 +751,8 @@ export function rewriteInlineMarkdownImageUrls(
   if (!hasHtmlImage && (replacements.size === 0 || !markdown.includes("!["))) {
     return markdown;
   }
-  const rawLines = markdown.split(/\r?\n/);
+  const normalized = normalizeMarkdownSpacedFileDestinations(markdown);
+  const rawLines = normalized.split(/\r?\n/);
   const definitions = markdown.includes("]:")
     ? collectReferenceDefinitions(rawLines)
     : new Map<string, string>();
