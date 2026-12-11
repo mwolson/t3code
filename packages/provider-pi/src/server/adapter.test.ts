@@ -5397,7 +5397,11 @@ describe("PiAdapterV2", () => {
         yield* fake.emit({ type: "agent_settled", aborted: true });
       }
       const settled = yield* takeEvent((event) => event.type === "steer.updated");
-      assert.deepInclude(settled, { messageId, status });
+      assert.deepInclude(settled, {
+        messageId,
+        status,
+        ...(status === "completed" ? { atPromptStart: true } : {}),
+      });
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
