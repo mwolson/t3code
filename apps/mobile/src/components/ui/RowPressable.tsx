@@ -3,6 +3,7 @@ import { Pressable, View } from "react-native";
 import { GestureDetector } from "react-native-gesture-handler";
 
 import { cn } from "../../lib/cn";
+import { useSidebarEdgePressGuard } from "../../lib/sidebar-edge-touch";
 import { useHoverGesture } from "../../lib/useHoverGesture";
 
 export function RowPressable({
@@ -10,6 +11,9 @@ export function RowPressable({
   className,
   interactionClassName = "bg-row-hover",
   interactionOpacity = 1,
+  onPress,
+  onTouchCancel,
+  onTouchStart,
   ...props
 }: Omit<ComponentProps<typeof Pressable>, "children"> & {
   readonly children: ReactNode;
@@ -17,9 +21,14 @@ export function RowPressable({
   readonly interactionOpacity?: number;
 }) {
   const { hovered, hoverGesture } = useHoverGesture(props.disabled ?? false);
+  const edgeGuard = useSidebarEdgePressGuard({
+    onPress,
+    onTouchCancel,
+    onTouchStart,
+  });
   return (
     <GestureDetector gesture={hoverGesture}>
-      <Pressable {...props} className={cn("relative overflow-hidden", className)}>
+      <Pressable {...props} {...edgeGuard} className={cn("relative overflow-hidden", className)}>
         {() => (
           <>
             <View

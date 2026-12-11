@@ -7,6 +7,7 @@ import { RelativeTime } from "../../components/RelativeTime";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
+import { useSidebarEdgePressGuard } from "../../lib/sidebar-edge-touch";
 import { ListRowLabel } from "../pull-requests/PullRequestListRow";
 import { PullRequestAvatar } from "../pull-requests/PullRequestPresentation";
 import {
@@ -35,6 +36,10 @@ export const IssueListRow = memo(function IssueListRow(props: {
       ? "text-drawer-foreground-muted"
       : "text-foreground-muted";
   const status = issueStatus(item.state);
+  const edgeGuard = useSidebarEdgePressGuard({
+    enabled: props.sidebar,
+    onPress: () => props.onSelect(item),
+  });
   return (
     <View style={props.sidebar ? THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE : undefined}>
       <Pressable
@@ -58,7 +63,7 @@ export const IssueListRow = memo(function IssueListRow(props: {
         ]
           .filter(Boolean)
           .join(", ")}
-        onPress={() => props.onSelect(item)}
+        {...edgeGuard}
         style={props.sidebar ? THREAD_LIST_V2_SIDEBAR_ROW_STYLE : undefined}
         className={cn(
           "flex-row gap-3 overflow-hidden",

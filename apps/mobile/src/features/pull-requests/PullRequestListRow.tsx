@@ -8,6 +8,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { Menu } from "../../components/ui/Menu";
 import type { MenuProps } from "../../components/ui/Menu.types";
 import { cn } from "../../lib/cn";
+import { useSidebarEdgePressGuard } from "../../lib/sidebar-edge-touch";
 import { RelativeTime } from "../../components/RelativeTime";
 import {
   selectedThreadRowColors,
@@ -100,6 +101,10 @@ export const PullRequestListRow = memo(
         }[item.checksState]
       : undefined;
     const checks = item.checksState ? pullRequestChecksStatus(item.checksState) : null;
+    const edgeGuard = useSidebarEdgePressGuard({
+      enabled: props.sidebar,
+      onPress: () => props.onSelect(item),
+    });
     return (
       <View style={props.sidebar ? THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE : undefined}>
         <Menu
@@ -140,7 +145,7 @@ export const PullRequestListRow = memo(
               .filter((part) => part !== null)
               .join(", ")}
             accessibilityHint={gt`Double tap to open. Touch and hold for quick actions.`}
-            onPress={() => props.onSelect(item)}
+            {...edgeGuard}
             disabled={props.busy}
             style={props.sidebar ? THREAD_LIST_V2_SIDEBAR_ROW_STYLE : undefined}
             className={cn(
