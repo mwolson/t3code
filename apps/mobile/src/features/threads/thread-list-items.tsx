@@ -15,6 +15,7 @@ import {
   getThreadListRowAppearance,
 } from "./thread-list-row-appearance";
 import { RowPressable } from "../../components/ui/RowPressable";
+import { useSidebarEdgePressGuard } from "../../lib/sidebar-edge-touch";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { threadArrangementOpenAtom } from "../../state/thread-order";
@@ -539,6 +540,10 @@ function ThreadListShelfHeader(
   const copy = SHELF_COPY[props.kind];
   const sidebarPane = props.pane === "sidebar";
   const textToneClassName = sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-muted";
+  const edgeGuard = useSidebarEdgePressGuard({
+    enabled: sidebarPane,
+    onPress: props.onToggle,
+  });
   return (
     <Pressable
       accessibilityHint={m(props.expanded ? copy.collapse : copy.expand)}
@@ -550,7 +555,7 @@ function ThreadListShelfHeader(
       }}
       className={cn("min-h-8 flex-row items-center gap-2", sidebarPane ? "px-3" : "px-5")}
       disabled={props.disabled}
-      onPress={props.onToggle}
+      {...edgeGuard}
       style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
     >
       <Text
@@ -1139,6 +1144,10 @@ export const ThreadListShowMoreRow = memo(function ThreadListShowMoreRow(props: 
               other: part`Show ${{ count: nextPageCount }} more`,
             },
           )}`;
+  const edgeGuard = useSidebarEdgePressGuard({
+    enabled: sidebarPane,
+    onPress: props.onPress,
+  });
   return (
     <Pressable
       accessibilityRole="button"
@@ -1148,7 +1157,7 @@ export const ThreadListShowMoreRow = memo(function ThreadListShowMoreRow(props: 
           : label
       }
       disabled={props.state === "loading"}
-      onPress={props.onPress}
+      {...edgeGuard}
       className={cn("min-h-9 flex-row items-center gap-2.5", sidebarPane ? "px-3" : "px-5")}
       style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
     >
