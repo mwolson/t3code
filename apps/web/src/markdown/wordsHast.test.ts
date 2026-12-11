@@ -269,4 +269,19 @@ describe("wordsHast", () => {
     expect(html).not.toMatch(/onload|javascript|position|<a |<script/);
     expect(html).toContain('aria-label="y"');
   });
+
+  it("renders bare spaced local image paths and preserves following source offsets", () => {
+    const markdown =
+      "![Flaming Star](/home/user/Photos/Flaming Star Nebula (IC 405) - close-up.png)\n\n- [ ] Check mosaic";
+    const tree = wordsHast(markdown, ASSISTANT);
+    expect(toHtml(tree)).toContain(
+      'src="/home/user/Photos/Flaming%20Star%20Nebula%20(IC%20405)%20-%20close-up.png"',
+    );
+    const list = tree.children.find((child) => child.type === "element" && child.tagName === "ul");
+    const item =
+      list?.type === "element"
+        ? list.children.find((child) => child.type === "element" && child.tagName === "li")
+        : undefined;
+    expect(item?.position?.start.offset).toBe(markdown.indexOf("- [ ] Check mosaic"));
+  });
 });

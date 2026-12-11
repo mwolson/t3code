@@ -10,6 +10,7 @@ import {
 import {
   absoluteFilePathMatches,
   inlineCodeFilePathCandidate,
+  normalizeMarkdownSpacedFileDestinations,
   parseMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
 import { isWindowsAbsolutePath } from "@t3tools/shared/path";
@@ -603,7 +604,9 @@ function markdownWithImageParagraphs(markdown: string): string {
 
 // HTML wrappers can expose Markdown that wasn't in the first AST, so normalize them first.
 function normalizedMarkdown(markdown: string): string {
-  return markdownWithWindowsPathDestinations(markdownWithHtml(markdown));
+  return markdownWithWindowsPathDestinations(
+    normalizeMarkdownSpacedFileDestinations(markdownWithHtml(markdown)),
+  );
 }
 
 const autolinkParser = unified()
