@@ -35,6 +35,7 @@ import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 
 import { toolOutputImages } from "@t3tools/shared/toolOutput";
@@ -1353,10 +1354,13 @@ layer("ProviderEventIngestorV2", (it) => {
         itemId: answer.id,
       }))!.ordinal;
       assert.isAbove(answerPosition, firstPosition);
+      yield* TestClock.adjust("10 seconds");
+      const completedAt = yield* DateTime.now;
       yield* steerUpdated("completed");
       const readSteer = yield* projected;
       assert.equal(readSteer?.status, "completed");
       assert.equal(readSteer?.ordinal, atPromptStart ? answerPosition + 1 : firstPosition);
+      assert.deepEqual(readSteer?.completedAt, atPromptStart ? completedAt : now);
       yield* steerUpdated("completed");
       assert.equal((yield* projected)?.ordinal, readSteer?.ordinal);
     }),
