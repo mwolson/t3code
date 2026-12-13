@@ -354,13 +354,13 @@
 			baseConfigurationReference = AABBCCDD0000000000000001;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				CODE_SIGN_ENTITLEMENTS = ReactNitro/ReactNitro.entitlements;
+				CODE_SIGN_ENTITLEMENTS = "$(T3_APP_ENTITLEMENTS)";
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = ARK85ZXQ4Z;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				APP_DISPLAY_NAME = "T3Nitro Dev";
 				APP_URL_SCHEME = "t3nitro-dev";
-				PRODUCT_BUNDLE_IDENTIFIER = com.t3tools.nitrotrial.dev;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(T3_BUNDLE_ID)";
 				MARKETING_VERSION = 1.0.0;
 				CURRENT_PROJECT_VERSION = 47;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -390,13 +390,13 @@
 			baseConfigurationReference = AABBCCDD0000000000000001;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				CODE_SIGN_ENTITLEMENTS = ReactNitro/ReactNitro.entitlements;
+				CODE_SIGN_ENTITLEMENTS = "$(T3_APP_ENTITLEMENTS)";
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = ARK85ZXQ4Z;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				APP_DISPLAY_NAME = T3Nitro;
 				APP_URL_SCHEME = t3nitro;
-				PRODUCT_BUNDLE_IDENTIFIER = com.t3tools.nitrotrial;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(T3_BUNDLE_ID)";
 				MARKETING_VERSION = 1.0.0;
 				CURRENT_PROJECT_VERSION = 47;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -440,7 +440,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = 1.0.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.t3tools.nitrotrial.dev.widget;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(T3_BUNDLE_ID)$(T3_WIDGET_BUNDLE_SUFFIX)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -468,7 +468,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = 1.0.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.t3tools.nitrotrial.widget;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(T3_BUNDLE_ID)$(T3_WIDGET_BUNDLE_SUFFIX)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -496,7 +496,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = 1.0.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.t3tools.nitrotrial.dev.share;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(T3_BUNDLE_ID)$(T3_SHARE_BUNDLE_SUFFIX)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -524,7 +524,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = 1.0.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.t3tools.nitrotrial.share;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(T3_BUNDLE_ID)$(T3_SHARE_BUNDLE_SUFFIX)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -595,6 +595,12 @@
 				SDKROOT = iphoneos;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				T3_APP_ENTITLEMENTS = ReactNitro/ReactNitro.entitlements;
+				T3_APP_GROUP_ID = group.com.t3tools.nitrotrial;
+				T3_APS_ENVIRONMENT = "";
+				T3_BUNDLE_ID = com.t3tools.nitrotrial.dev;
+				T3_SHARE_BUNDLE_SUFFIX = .share;
+				T3_WIDGET_BUNDLE_SUFFIX = .widget;
 			};
 			name = Debug;
 		};
@@ -652,6 +658,12 @@
 				MTL_FAST_MATH = YES;
 				SDKROOT = iphoneos;
 				SWIFT_COMPILATION_MODE = wholemodule;
+				T3_APP_ENTITLEMENTS = ReactNitro/ReactNitro.entitlements;
+				T3_APP_GROUP_ID = group.com.t3tools.nitrotrial;
+				T3_APS_ENVIRONMENT = "";
+				T3_BUNDLE_ID = com.t3tools.nitrotrial;
+				T3_SHARE_BUNDLE_SUFFIX = .share;
+				T3_WIDGET_BUNDLE_SUFFIX = .widget;
 				VALIDATE_PRODUCT = YES;
 			};
 			name = Release;

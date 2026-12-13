@@ -11,7 +11,15 @@ private struct SharePayloadRecord: Codable, Sendable {
 }
 
 final class ShareViewController: UIViewController {
-  private static let appGroupId = "group.com.t3tools.nitrotrial"
+  private static var appGroupId: String {
+    if let configured = (Bundle.main.object(forInfoDictionaryKey: "T3AppGroupId") as? String)?
+      .trimmingCharacters(in: .whitespacesAndNewlines),
+      !configured.isEmpty
+    {
+      return configured
+    }
+    return "group.com.t3tools.nitrotrial"
+  }
   private static let payloadsKey = "t3.incomingShare.payloads"
   private var started = false
 
