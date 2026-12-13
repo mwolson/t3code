@@ -121,11 +121,13 @@ const GROUP_COUNT_LAYOUT = { minWidth: 12 } as const;
 const GROUP_OVERFLOW_LAYOUT = {
   width: GROUP_HEADER_MIN_HEIGHT,
   height: GROUP_HEADER_MIN_HEIGHT,
+  paddingTop: 8,
   alignItems: "center" as const,
   justifyContent: "center" as const,
 };
 const GROUP_PRESSABLE_LAYOUT = {
   minHeight: GROUP_HEADER_MIN_HEIGHT,
+  paddingTop: 8,
   flexDirection: "row" as const,
   alignItems: "center" as const,
   gap: 8,
@@ -348,7 +350,6 @@ export function ThreadGroupHeader(props: {
       layout={{
         flexDirection: "row",
         alignItems: "center",
-        marginTop: 4,
         paddingLeft: 20,
         paddingRight: sidebarPane ? 12 : 4,
       }}
