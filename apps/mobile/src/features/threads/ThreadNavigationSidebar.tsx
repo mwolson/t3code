@@ -606,6 +606,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             variant={item.item.variant}
             outline={item.item.outline}
             groupEnd={item.item.groupEnd}
+            showTrailingDivider={item.showTrailingDivider}
             groupActive={item.item.groupActive}
             canGroupThreads={rowPermissions.canGroupThreads}
             threadGroups={listedThreadGroups}
@@ -626,7 +627,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             providerInstance={resolveProviderInstance(thread)}
             providers={providersByEnvironmentId.get(thread.environmentId)}
             environmentLabel={
-              environmentLabelsById.size > 1
+              item.item.outline || environmentLabelsById.size > 1
                 ? (environmentLabelsById.get(thread.environmentId) ?? null)
                 : null
             }

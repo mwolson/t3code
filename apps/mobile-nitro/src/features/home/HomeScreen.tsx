@@ -1181,9 +1181,10 @@ function ChatsContent() {
         projectIconFallbacks: projectIconFallbacksByKey.get(projectKey),
         canOperate: operate?.canOperate ?? false,
         operateDenied: operate?.denied ?? false,
-        // Only rows from several environments name theirs.
         environmentLabel:
-          environmentCount > 1 ? (labelByEnvironmentId.get(environmentId) ?? null) : null,
+          item.item.outline || environmentCount > 1
+            ? (labelByEnvironmentId.get(environmentId) ?? null)
+            : null,
         machine: listEnvironments.machineByEnvironmentId.get(environmentId),
         providers: listEnvironments.providersByEnvironmentId.get(environmentId),
         providerInstance: resolveProviderInstance(thread),

@@ -138,16 +138,15 @@ const SIDEBAR_CARD_CONTAINER_LAYOUT = {
   paddingLeft: 12,
   paddingRight: 12,
 };
-const GROUP_ROW_MIN_HEIGHT = Platform.OS === "android" ? 48 : 44;
-const GROUP_CARD_CONTAINER_LAYOUT = {
-  ...CARD_CONTAINER_LAYOUT,
-  minHeight: GROUP_ROW_MIN_HEIGHT,
-  justifyContent: "center" as const,
+const GROUP_ROW_LAYOUT = {
+  minHeight: Platform.OS === "android" ? 40 : 36,
+  paddingTop: 6,
+  paddingBottom: 6,
 };
+const GROUP_CARD_CONTAINER_LAYOUT = { ...CARD_CONTAINER_LAYOUT, ...GROUP_ROW_LAYOUT };
 const SIDEBAR_GROUP_CARD_CONTAINER_LAYOUT = {
   ...SIDEBAR_CARD_CONTAINER_LAYOUT,
-  minHeight: GROUP_ROW_MIN_HEIGHT,
-  justifyContent: "center" as const,
+  ...GROUP_ROW_LAYOUT,
 };
 const GROUP_CONTENT_LAYOUT = { paddingLeft: TITLE_INSET } as const;
 const GROUP_RAIL_ELBOW_WIDTH = 8;
@@ -167,11 +166,11 @@ const GROUP_RAIL_SIDEBAR_LAYOUT = {
   bottom: 0,
   width: GROUP_RAIL_ELBOW_WIDTH,
 };
+const GROUP_TITLE_CENTER = GROUP_ROW_LAYOUT.paddingTop + TITLE_LINE_HEIGHT / 2;
 const GROUP_RAIL_CONTINUATION_LAYOUT = {
   position: "absolute" as const,
   left: 0,
-  top: "50%" as const,
-  marginTop: -GROUP_RAIL_RADIUS,
+  top: GROUP_TITLE_CENTER - GROUP_RAIL_RADIUS,
   bottom: 0,
   width: GROUP_RAIL_STROKE,
 };
@@ -180,7 +179,7 @@ const GROUP_RAIL_ELBOW_CLIP_LAYOUT = {
   left: 0,
   top: 0,
   width: GROUP_RAIL_ELBOW_WIDTH,
-  height: "50%" as const,
+  height: GROUP_TITLE_CENTER,
   overflow: "hidden" as const,
 };
 // Only the left edge, bottom edge and the corner between them show through the clipping parent.
@@ -263,7 +262,7 @@ const SEARCH_INSET_LAYOUT = { marginTop: 4, paddingLeft: TITLE_INSET } as const;
 const SEARCH_FLUSH_LAYOUT = { marginTop: 4, paddingLeft: 0 } as const;
 const HISTORY_ICON_LAYOUT = { marginRight: -4 } as const;
 const PROVIDER_NAME_LAYOUT = { marginLeft: 6, maxWidth: 140 } as const;
-const DIVIDER_LAYOUT = { height: 1, marginLeft: 20 } as const;
+const ROW_GAP_LAYOUT = { height: 1 } as const;
 const SELECTION_WRAP_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "flex-start" as const,
@@ -338,7 +337,6 @@ function buildThemeRowStyles(theme: Theme) {
   return {
     screenBg: { background: theme.screen },
     selectedBg: { background: theme.splitSelection },
-    dividerBg: { background: theme.borderSubtle },
     // A fill with a corner radius and no clipping, so a row costs no offscreen pass.
     sidebarBg: { background: theme.drawer, cornerRadius: SIDEBAR_ROW_RADIUS },
     sidebarSelectedBg: { background: theme.threadSelected, cornerRadius: SIDEBAR_ROW_RADIUS },
@@ -764,7 +762,7 @@ interface ThreadCardProps {
   readonly hasQueuedMessages: boolean;
   readonly timeLabel: string;
   readonly context: CardContext;
-  /** Set for a thread in a group: the row shows only what differs from its siblings. */
+  /** Group members share a compact layout with the project and machine always visible. */
   readonly outline?: ThreadGroupRow | undefined;
   /** The card's colors on its surface; the screen's when omitted. */
   readonly tone?: ThreadRowTone;
@@ -851,6 +849,8 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
   const card = threadCardStatus(thread, m, props.wokeAt, context);
   const pr = threadPrBadge(thread);
   const outline = props.outline;
+  const iconOnly =
+    outline !== undefined && (card.status === "working" || card.status === "waiting");
   const provider = threadCardProvider(thread, context);
   const fadeOpacity = card.fade ? FADE_OPACITY : 1;
   const fadeStyle = card.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE;
@@ -863,6 +863,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
     <ThreadRowLines
       layout={outline?.differences.layout ?? context.rowLayout}
       projectIconReplacement={props.projectIconReplacement}
+      alignMiddleToIcon={outline !== undefined}
       content={{
         tone,
         environmentId: thread.environmentId,
@@ -917,7 +918,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
               color={statusColor}
               opacity={fadeOpacity}
             />
-            {card.waitingStatus ? null : (
+            {card.waitingStatus || iconOnly ? null : (
               <Text
                 fontSize={13}
                 fontWeight="bold"
@@ -930,7 +931,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
                   : m(card.entry!.label)}
               </Text>
             )}
-            {card.showsTimer ? (
+            {card.showsTimer && !iconOnly ? (
               <View layout={MARGIN_LEFT_4_LAYOUT}>
                 <Duration
                   environmentId={thread.environmentId}
@@ -1892,16 +1893,18 @@ function ThreadListRowView(props: ThreadRowData) {
         />
       ) : null}
       {bodyWithSelection}
-      {((variant === "card" && !grouped) || item.item.groupEnd === true) &&
-      item.showTrailingDivider &&
-      !sidebarPane ? (
-        <View layout={DIVIDER_LAYOUT} style={rowStyles.dividerBg} />
+      {(variant === "card" || grouped) && item.showTrailingDivider && !sidebarPane ? (
+        <View layout={ROW_GAP_LAYOUT} />
       ) : null}
     </>
   );
+  // Put the extra space outside the highlight and swipe surface, only before another row.
+  const endsGroup = item.item.groupEnd && item.showTrailingDivider;
+  const baseRowLayout = sidebarPane ? SIDEBAR_ROW_LAYOUT : undefined;
+  const rowLayout = endsGroup ? { ...baseRowLayout, marginBottom: 4 } : baseRowLayout;
   if (selectionMode) {
     return (
-      <View style={background} {...(sidebarPane ? { layout: SIDEBAR_ROW_LAYOUT } : {})}>
+      <View style={background} {...(rowLayout ? { layout: rowLayout } : {})}>
         <View isUserInteractionEnabled={false}>{rowContent}</View>
         <MenuOverlay
           items={[]}
@@ -1933,7 +1936,8 @@ function ThreadListRowView(props: ThreadRowData) {
       background={
         sidebarPane ? theme.drawer : context.selected ? theme.splitSelection : theme.screen
       }
-      {...(sidebarPane ? { layout: SIDEBAR_ROW_LAYOUT, style: rowStyles.sidebarSwipe } : {})}
+      {...(rowLayout ? { layout: rowLayout } : {})}
+      {...(sidebarPane ? { style: rowStyles.sidebarSwipe } : {})}
       onAction={(id) => {
         // A full swipe slides the row offscreen. Only the triage actions remove it.
         return handleAction(id) ?? Promise.resolve(false);

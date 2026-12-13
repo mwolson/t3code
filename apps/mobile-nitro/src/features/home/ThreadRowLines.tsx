@@ -488,6 +488,7 @@ export function renderThreadRowToken(
 
 /** The lines of a thread card, laid out as `layout` says. */
 export function ThreadRowLines(props: {
+  readonly alignMiddleToIcon?: boolean;
   readonly content: ThreadRowItemContent;
   readonly layout: SidebarRowLayout;
   readonly projectIconReplacement?: ReactNode;
@@ -587,7 +588,9 @@ export function ThreadRowLines(props: {
               layout={lineLayout(
                 isTitleLine,
                 first,
-                hasLeadingProjectIcon && lineIndex > titleLineIndex,
+                hasLeadingProjectIcon &&
+                  lineIndex > titleLineIndex &&
+                  !(line === "middle" && props.alignMiddleToIcon),
               )}
             >
               {line === errorLine && props.error ? (

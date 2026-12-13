@@ -324,6 +324,7 @@ export type ThreadRowStatusValue =
 /** A thread row's run status, shared by the thread list and the Thread rows preview. */
 export function ThreadRowStatus(props: {
   readonly environmentId: EnvironmentId;
+  readonly iconOnly?: boolean;
   readonly selected: boolean;
   readonly value: ThreadRowStatusValue;
 }) {
@@ -372,21 +373,23 @@ export function ThreadRowStatus(props: {
         type="monochrome"
         weight="semibold"
       />
-      <Text
-        className={cn(
-          "text-xs font-t3-bold",
-          selected ? selectedThreadRowColors.foregroundClassName : label.className,
-        )}
-      >
-        {label.label === null ? null : m(label.label)}
-        {value.timerStartedAt === null ? null : (
-          <ThreadListDuration
-            environmentId={props.environmentId}
-            startedAt={value.timerStartedAt}
-            leadingSpace={label.label !== null}
-          />
-        )}
-      </Text>
+      {props.iconOnly ? null : (
+        <Text
+          className={cn(
+            "text-xs font-t3-bold",
+            selected ? selectedThreadRowColors.foregroundClassName : label.className,
+          )}
+        >
+          {label.label === null ? null : m(label.label)}
+          {value.timerStartedAt === null ? null : (
+            <ThreadListDuration
+              environmentId={props.environmentId}
+              startedAt={value.timerStartedAt}
+              leadingSpace={label.label !== null}
+            />
+          )}
+        </Text>
+      )}
     </View>
   );
 }
@@ -689,18 +692,21 @@ const ThreadListProjectFolderHeader = memo(function ThreadListProjectFolderHeade
   );
 });
 
+const GROUP_ROW_PADDING = { paddingTop: 6, paddingBottom: 6 } as const;
 const GROUP_RAIL_ELBOW_WIDTH = 8;
 const GROUP_RAIL_RADIUS = 4;
 
 /**
  * The web sidebar's group connector: a line under the heading's chevron that branches into the
- * middle of each row with a rounded elbow and ends at the last row's elbow.
+ * first title line with a rounded elbow and ends at the last row's elbow.
  */
 function ThreadGroupRail(props: {
+  readonly titleLineHeight: number;
   readonly end: boolean;
   readonly active: boolean;
   readonly sidebarPane: boolean;
 }) {
+  const titleCenter = GROUP_ROW_PADDING.paddingTop + props.titleLineHeight / 2;
   const color = props.sidebarPane ? "border-drawer-foreground" : "border-foreground";
   const opacity =
     useControlTheme().colorScheme === "dark"
@@ -728,8 +734,7 @@ function ThreadGroupRail(props: {
           style={{
             position: "absolute",
             left: 0,
-            top: "50%",
-            marginTop: -GROUP_RAIL_RADIUS,
+            top: titleCenter - GROUP_RAIL_RADIUS,
             bottom: 0,
             borderLeftWidth: 1,
           }}
@@ -742,7 +747,7 @@ function ThreadGroupRail(props: {
           left: 0,
           top: 0,
           width: GROUP_RAIL_ELBOW_WIDTH,
-          height: "50%",
+          height: titleCenter,
           borderLeftWidth: 1,
           borderBottomWidth: 1,
           borderBottomLeftRadius: GROUP_RAIL_RADIUS,
@@ -813,7 +818,7 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
   return (
     <View
       className={cn(
-        "mt-1 flex-row items-center pr-1",
+        "flex-row items-center pr-1",
         !sidebarPane && THREAD_LIST_GROUP_INSETS.headingClassName,
       )}
       style={{
@@ -835,7 +840,7 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
           accessibilityLabel={accessibilityLabel}
           accessibilityRole="button"
           accessibilityState={{ expanded: !heading.collapsed }}
-          className="min-h-[44px] flex-row items-center gap-2 pr-1 android:min-h-[48px]"
+          className="min-h-[44px] flex-row items-center gap-2 pr-1 pt-2 android:min-h-[48px]"
           onPress={() => props.onToggle(heading)}
           style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
         >
@@ -900,7 +905,7 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
         <View
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
-          className="size-[44px] items-center justify-center android:size-[48px]"
+          className="size-[44px] items-center justify-center pt-2 android:size-[48px]"
         >
           <SymbolView name="ellipsis" size={14} tintColorClassName={mutedTint} type="monochrome" />
         </View>
@@ -1284,7 +1289,7 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
                 <View>
                   <View className={THREAD_LIST_ROW_CONTENT_CLASS_NAME}>{rowContent}</View>
                   {THREAD_LIST_ROW_DIVIDERS && props.showTrailingDivider !== false ? (
-                    <View className="ml-5 h-px bg-border-subtle" />
+                    <View className="h-px" />
                   ) : null}
                 </View>
               )}
@@ -1443,10 +1448,13 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const grouped = props.outline !== undefined;
   const rowAppearance = getThreadListRowAppearance(theme, sidebarPane, selected);
 
-  const swipeContainerStyle =
-    grouped && rowAppearance.swipeContainerStyle
-      ? { ...rowAppearance.swipeContainerStyle, marginVertical: 0 }
-      : rowAppearance.swipeContainerStyle;
+  const swipeContainerStyle = grouped
+    ? {
+        ...rowAppearance.swipeContainerStyle,
+        marginVertical: 0,
+        marginBottom: props.groupEnd && props.showTrailingDivider ? 4 : 0,
+      }
+    : rowAppearance.swipeContainerStyle;
 
   const rawStatus = resolveThreadListStatus(thread);
   const status = resolveThreadListRowStatus(thread);
@@ -2240,6 +2248,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   ) : statusEntry ? (
     <ThreadRowStatus
       environmentId={thread.environmentId}
+      iconOnly={grouped && (status === "working" || status === "waiting")}
       selected={selected}
       value={{
         kind: "run",
@@ -2302,6 +2311,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       content={rowItemContent}
       layout={props.outline?.differences.layout ?? rowLayout}
       projectIconReplacement={replacesProjectIcon ? selectionCheckbox : undefined}
+      alignMiddleToIcon={grouped}
       error={
         showsError
           ? {
@@ -2447,10 +2457,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         key={`${thread.environmentId}:${thread.id}`}
         interactionClassName={rowAppearance.interactionClassName}
         interactionOpacity={rowAppearance.interactionOpacity}
-        className={cn(
-          rowBackgroundClassName,
-          grouped && "min-h-[44px] justify-center android:min-h-[48px]",
-        )}
+        className={cn(rowBackgroundClassName, grouped && "min-h-[36px] android:min-h-[40px]")}
         accessibilityHint={
           selectionMode ? selectionHint : props.preview ? undefined : swipeAccessibilityHint
         }
@@ -2471,10 +2478,11 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
               }
         }
         {...rowPress(close)}
-        style={cardStyle}
+        style={grouped && sidebarPane ? { ...cardStyle, ...GROUP_ROW_PADDING } : cardStyle}
       >
         {grouped ? (
           <ThreadGroupRail
+            titleLineHeight={metrics.titleLineHeight}
             end={props.groupEnd === true}
             active={props.groupActive === true}
             sidebarPane={sidebarPane}
@@ -2484,11 +2492,14 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
           selectableCardContent
         ) : (
           <View>
-            <View className={THREAD_LIST_ROW_CONTENT_CLASS_NAME}>{selectableCardContent}</View>
-            {THREAD_LIST_ROW_DIVIDERS &&
-            props.showTrailingDivider !== false &&
-            (!grouped || props.groupEnd) ? (
-              <View className="ml-5 h-px bg-border-subtle" />
+            <View
+              className={THREAD_LIST_ROW_CONTENT_CLASS_NAME}
+              style={grouped ? GROUP_ROW_PADDING : undefined}
+            >
+              {selectableCardContent}
+            </View>
+            {THREAD_LIST_ROW_DIVIDERS && props.showTrailingDivider !== false ? (
+              <View className="h-px" />
             ) : null}
           </View>
         )}
@@ -3030,6 +3041,7 @@ const VISIBLE_ROW_LINES = ["top", "middle", "bottom"] as const;
 
 /** The lines of a thread card, laid out as `layout` says. */
 export function ThreadRowLines(props: {
+  readonly alignMiddleToIcon?: boolean;
   readonly content: ThreadRowItemContent;
   readonly layout: SidebarRowLayout;
   /** Replaces the project icon in place (e.g. multi-select checkbox without shifting titles). */
@@ -3085,7 +3097,7 @@ export function ThreadRowLines(props: {
   );
   const trailing = slotTime ? itemNode(slotTime) : timeShown ? null : status;
   const showsTopTrailing = trailing !== null || Boolean(props.topTrailing);
-  // Lines under the title start where the title text does.
+  // Ordinary detail lines start at the title text. Group computer names start at the icon.
   const titleTextInset = layout[titleLine]
     .slice(
       0,
@@ -3138,7 +3150,10 @@ export function ThreadRowLines(props: {
               style={{
                 // A kept line holds its height even when it has nothing to show.
                 minHeight: isTitleLine ? metrics.titleLineHeight : metrics.metadataLineHeight,
-                paddingLeft: lineIndex > titleLineIndex ? titleTextInset : 0,
+                paddingLeft:
+                  lineIndex > titleLineIndex && !(line === "middle" && props.alignMiddleToIcon)
+                    ? titleTextInset
+                    : 0,
               }}
             >
               {line === errorLine && props.error ? (
