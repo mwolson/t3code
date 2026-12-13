@@ -6,6 +6,8 @@
 	<string>$(APP_URL_SCHEME)</string>
 	<key>CFBundleDisplayName</key>
 	<string>$(APP_DISPLAY_NAME)</string>
+	<key>T3AppGroupId</key>
+	<string>$(T3_APP_GROUP_ID)</string>
 	<key>NSExtension</key>
 	<dict>
 		<key>NSExtensionPointIdentifier</key>
