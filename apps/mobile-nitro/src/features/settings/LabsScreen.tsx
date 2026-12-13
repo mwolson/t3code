@@ -10,10 +10,10 @@ import {
   type ServerSettingsPatch,
 } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
+import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { environmentPresentations } from "../../state/environments.ts";
-import { Text, View } from "nitro-ui-renderer";
 
 import {
   preferencesAtom,
@@ -204,7 +204,7 @@ function LabsSettings() {
           title={m(msg`Beta: ${{ feature: m(msg("Thread groups")) }}`)}
           footer={m(
             msg(
-              "Keep a machine's related threads together in the thread list, with threads from other projects and machines. Its agents can read and change groups. Turn it on for each machine. Create and edit groups on web or desktop.",
+              "Keep a machine's related threads together in the thread list, with threads from other projects and machines. Its agents can read and change groups. Turn it on for each machine. Long press a thread to add it to a group, or a group's heading to rename or ungroup it.",
             ),
           )}
         >
