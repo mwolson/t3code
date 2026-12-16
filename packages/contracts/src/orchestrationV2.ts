@@ -716,6 +716,33 @@ export const isDelegatedAppThread = (
   // MCP-launched threads store `delegatedFrom: null` at runtime, so check both absent shapes.
   thread.lineage.relationshipToParent === "subagent" || thread.delegatedFrom != null;
 
+/**
+ * Whether a thread's pending question is handled by its parent agent rather than the user.
+ * Local subagents wake their parent for every non-`userOnly` question; tasks delegated from a
+ * linked environment only wake the linked parent for live (blocking) questions, so message-backed
+ * (`blocking: false`) questions still notify the user.
+ */
+export function isParentHandledDelegatedQuestion(
+  thread: Pick<OrchestrationV2AppThread, "lineage" | "delegatedFrom"> & {
+    readonly pendingRuntimeRequest: Pick<
+      OrchestrationV2PendingRuntimeRequestSummary,
+      "kind" | "blocking" | "userOnly"
+    > | null;
+  },
+): boolean {
+  const request = thread.pendingRuntimeRequest;
+  if (request?.kind !== "user_input" || request.userOnly === true) {
+    return false;
+  }
+  if (!isDelegatedAppThread(thread)) {
+    return false;
+  }
+  if (thread.delegatedFrom != null && request.blocking === false) {
+    return false;
+  }
+  return true;
+}
+
 /** Provider-native children cannot receive messages; T3 delegate_task children can. */
 export function isProviderNativeSubagentThread(thread: {
   readonly lineage: Pick<OrchestrationV2AppThreadLineage, "relationshipToParent">;
