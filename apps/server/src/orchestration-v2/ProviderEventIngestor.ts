@@ -940,6 +940,14 @@ export const layer: Layer.Layer<
                 return [];
               }
               const occurredAt = yield* DateTime.now;
+              // Turn-end confirmation (without atPromptStart) only proves an earlier steer was
+              // absorbed; stamping turn-end time would make closeAfterRun({ action: "settle" }) treat it as newer.
+              const completedAt =
+                status === "pending"
+                  ? null
+                  : status === "completed" && !input.event.atPromptStart
+                    ? (item.startedAt ?? occurredAt)
+                    : occurredAt;
               return [
                 yield* makeDomainEvent(input, {
                   type: "turn-item.updated",
@@ -947,7 +955,7 @@ export const layer: Layer.Layer<
                   payload: {
                     ...item,
                     status,
-                    completedAt: status === "pending" ? null : occurredAt,
+                    completedAt,
                     updatedAt: occurredAt,
                   },
                   runId: item.runId,
