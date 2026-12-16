@@ -2317,6 +2317,7 @@ export function threadShellFromProjection(
     turnItems: projection.turnItems,
     activeProviderThreadId: projection.thread.activeProviderThreadId,
     runs,
+    subagents: projection.subagents,
     pullRequests: projection.thread.pullRequests,
   });
   const runningSubagentCount = deriveRunningSubagentCount({
@@ -5277,6 +5278,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           return JSON.stringify([...ids]);
         };
         const cohortRunIds = cohortJson("runId");
+        // A delivery can still hold completion after its turn item leaves the window.
+        const reservedDelegations = sql`
+          FROM orchestration_v2_projection_subagents task
+            INDEXED BY orchestration_v2_projection_subagents_settled_idx
+          CROSS JOIN orchestration_v2_projection_runs r ON r.run_id = task.run_id
+          WHERE task.thread_id = ${threadId}
+            AND task.origin = 'app_owned'
+            AND task.status IN ('completed', 'interrupted', 'failed', 'cancelled')
+            AND task.completion_delivery_state IN ('claimed', 'pending')
+            AND r.thread_id = task.thread_id
+            AND r.status <> 'rolled_back'
+            AND json_extract(r.payload_json, '$.delegatedCompletion.disposition') = 'open'
+            AND json_extract(r.payload_json, '$.delegatedCompletion.delivery.messageId') IS NOT NULL
+        `;
         const cohortNodeIds =
           window === undefined ||
           (fields !== undefined &&
@@ -5543,6 +5558,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               SELECT rowid FROM orchestration_v2_projection_runs
               WHERE run_id IN (SELECT value FROM json_each(${cohortRunIds}))
                 AND +thread_id = ${threadId}
+              UNION ALL
+              SELECT r.rowid ${reservedDelegations}
               ${
                 window.requiredRunId === undefined
                   ? sql``
@@ -5727,6 +5744,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               UNION ALL
               SELECT rowid FROM orchestration_v2_projection_subagents
               WHERE parent_node_id IN (SELECT value FROM json_each(${cohortNodeIds}))
+              UNION ALL
+              SELECT task.rowid ${reservedDelegations}
             )
               -- Unary + keeps the thread check on the selected rows instead of the whole thread.
               AND +thread_id = ${threadId}
