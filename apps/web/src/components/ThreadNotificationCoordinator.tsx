@@ -48,6 +48,7 @@ import {
 import {
   createThreadNotificationGate,
   isSnoozedForNotification,
+  quietDelegatedThreadInput,
   type ThreadNotificationKind,
   type ThreadNotificationObservation,
 } from "./ThreadNotificationCoordinator.logic";
@@ -504,6 +505,8 @@ export function startThreadNotifications(
           !inProjectScope(environmentId, state.thread) ||
           isDelegatedAppThread(state.raw),
         snoozed: isSnoozedForNotification(state.thread, state.completedAt, now),
+        quietInput:
+          state.status === "input" && quietDelegatedThreadInput(state.raw, state.subagentRequest),
       });
     }
   };

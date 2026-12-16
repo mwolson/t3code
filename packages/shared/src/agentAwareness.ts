@@ -1,5 +1,6 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
+  isParentHandledDelegatedQuestion,
   isListedThreadLineage,
   isProviderNativeSubagentThread,
   type OrchestrationV2ThreadShell,
@@ -210,11 +211,9 @@ function resolveThreadAwarenessPhaseV2(
   thread: ProjectThreadAwarenessV2Input["thread"],
   subagentRequest: SubagentRequestAwareness | null,
 ): AgentAwarenessPhase | null {
-  if (thread.pendingRuntimeRequest?.kind === "user_input") return "waiting_for_input";
-  if (
-    thread.pendingRuntimeRequest !== null &&
-    thread.pendingRuntimeRequest.kind !== "auth_refresh"
-  ) {
+  const request = isParentHandledDelegatedQuestion(thread) ? null : thread.pendingRuntimeRequest;
+  if (request?.kind === "user_input") return "waiting_for_input";
+  if (request !== null && request.kind !== "auth_refresh") {
     return "waiting_for_approval";
   }
   if (backgroundWorkNeedsUserAction(thread.pendingBackgroundTasks ?? [])) {
