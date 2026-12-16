@@ -871,6 +871,17 @@ describe("v2 thread shell lists", () => {
       threads: [waiting, { ...helper, pendingRuntimeRequest: approval }],
     });
     expect(listed()).toEqual([`${remoteEnvironmentId}/${task.id}`]);
+    // It is still listed while its turn has ended but an async question stays pending.
+    registry.set(snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      threads: [
+        {
+          ...finished,
+          pendingRuntimeRequest: { ...approval, kind: "user_input" as const, blocking: false },
+        },
+      ],
+    });
+    expect(listed()).toEqual([`${remoteEnvironmentId}/${task.id}`]);
     // Once it finishes, it follows its archived or deleted parent out of the lists.
     registry.set(snapshotAtom(remoteEnvironmentId), { ...v2ShellSnapshot, threads: [finished] });
     expect(listed()).toEqual([]);
