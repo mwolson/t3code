@@ -106,6 +106,7 @@ import {
 } from "@t3tools/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
+import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import {
   isRestartNoteContinuation,
@@ -505,6 +506,7 @@ export const layer: Layer.Layer<
     const restoreMissingWorktree = yield* makeRestoreMissingWorktree(
       worktreeRestore.markSetupPending,
     );
+    const secretRequests = yield* Effect.serviceOption(SecretRequests.SecretRequests);
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const backgroundCompactions = yield* BackgroundCompactionService.BackgroundCompactions;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -1948,6 +1950,20 @@ export const layer: Layer.Layer<
       });
       let effectiveHandoffs = handoffs;
       let resumeFellBack = false;
+      const resolvedMessageText =
+        providerMessage.secretRequestTurnItemId !== undefined && Option.isSome(secretRequests)
+          ? Option.getOrElse(
+              yield* secretRequests.value.wakeDeliveryNote({
+                threadId: input.threadId,
+                turnItemId: providerMessage.secretRequestTurnItemId,
+              }),
+              () => providerMessage.text,
+            )
+          : providerMessage.text;
+      const effectiveProviderMessage =
+        resolvedMessageText === providerMessage.text
+          ? providerMessage
+          : { ...providerMessage, text: resolvedMessageText };
       const slashCommand = isSlashCommandMessage(providerMessage);
       const goalDriver =
         session.driver === "codex" ||
@@ -1957,7 +1973,7 @@ export const layer: Layer.Layer<
       const { promptText, promptAttachments, carriedSteerMessageIds } = yield* restartSteerPrompt({
         attempt,
         attempts: projection.attempts,
-        providerMessage,
+        providerMessage: effectiveProviderMessage,
         manualResume,
         supportsReceipts: session.supportsRestartSteerReceipts?.() === true,
       }).pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore));

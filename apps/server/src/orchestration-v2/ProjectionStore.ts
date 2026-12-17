@@ -1104,9 +1104,13 @@ export interface ProjectionStoreV2Shape {
   ) => Effect.Effect<
     ProjectionRecords<"runs" | "messages" | "subagents" | "providerThreads" | "turnItems"> & {
       readonly runsFloor: OrchestrationV2Run | undefined;
+      readonly waitingUserRequestCards: ReadonlyArray<OrchestrationV2TurnItem>;
     },
     ProjectionStoreV2Error
   >;
+  readonly getWaitingUserRequestCards: (
+    threadId: ThreadId,
+  ) => Effect.Effect<ReadonlyArray<OrchestrationV2TurnItem>, ProjectionStoreV2Error>;
   readonly canStartQueuedRun: (
     threadId: ThreadId,
   ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
@@ -1626,8 +1630,7 @@ type ShellThreadRow = {
   readonly blocking_run_background_wake: number;
   readonly blocking_failure_payload_json: string | null;
   readonly pending_request_payload_json: string | null;
-  readonly pending_secret_request_payload_json: string | null;
-  readonly pending_link_request_payload_json: string | null;
+  readonly pending_card_payload_json: string | null;
   readonly latest_user_message_at: string | null;
   readonly latest_user_authored_message_at: string | null;
   readonly has_actionable_proposed_plan: number;
@@ -2198,24 +2201,32 @@ function secretRequestAsPendingInput(
 }
 
 /**
- * A secret card is answered while its agent waits in the run. A link card's
- * agent asked without waiting, so the card waits on the user after its run,
- * until the user writes in the thread again or a later run completes, either of
- * which moves past it. The shell SQL checks the later run in its link queries.
+ * Secret and link cards are asked without waiting, so they wait on the user
+ * after their run ends, until answered, closed, rolled back, or moved past by a later user message.
+ * A link card also expires when a later non-silent run completes.
  */
 const waitsOnUser = (
   item: OrchestrationV2TurnItem,
+  rolledBackRunIds: ReadonlySet<RunId>,
   liveRunIds: ReadonlySet<RunId>,
   latestUserAuthoredMessageAt: DateTime.Utc | null,
   latestCompletedRunRequestedAt: DateTime.Utc | null,
 ) =>
   (item.type === "link_request" &&
-    linkCardStillAsks(item, latestUserAuthoredMessageAt) &&
-    linkCardStillAsks(item, latestCompletedRunRequestedAt)) ||
-  (item.type === "secret_request" && item.runId !== null && liveRunIds.has(item.runId));
+    (item.runId === null || !rolledBackRunIds.has(item.runId)) &&
+    userRequestCardStillAsks(item, latestUserAuthoredMessageAt) &&
+    userRequestCardStillAsks(item, latestCompletedRunRequestedAt)) ||
+  (item.type === "secret_request" &&
+    (item.runId === null || !rolledBackRunIds.has(item.runId)) &&
+    ((item.runId !== null && liveRunIds.has(item.runId)) ||
+      userRequestCardStillAsks(item, latestUserAuthoredMessageAt)));
 
-const linkCardStillAsks = (item: OrchestrationV2TurnItem, movedOnAt: DateTime.Utc | null) =>
-  movedOnAt === null || !DateTime.isGreaterThan(movedOnAt, item.startedAt ?? item.updatedAt);
+const userRequestCardStillAsks = (
+  item: OrchestrationV2TurnItem,
+  latestUserAuthoredMessageAt: DateTime.Utc | null,
+) =>
+  latestUserAuthoredMessageAt === null ||
+  !DateTime.isGreaterThan(latestUserAuthoredMessageAt, item.startedAt ?? item.updatedAt);
 
 /**
  * A provider-native subagent thread never gets runs; its work is a runless root turn whose status
@@ -2253,6 +2264,9 @@ export function threadShellFromProjection(
     runs.filter(isActivityRunForShell).toSorted((left, right) => right.ordinal - left.ordinal)[0] ??
     null;
   const liveRunIds = new Set(runs.filter(isActivityRunForShell).map((run) => run.id));
+  const rolledBackRunIds = new Set(
+    projection.runs.filter((run) => run.status === "rolled_back").map((run) => run.id),
+  );
   const runlessWork =
     activityRun === null && isProviderNativeSubagentThread(projection.thread)
       ? (projection.nodes.findLast((node) => node.kind === "root_turn" && node.runId === null) ??
@@ -2294,6 +2308,7 @@ export function threadShellFromProjection(
             item.status === "waiting" &&
             waitsOnUser(
               item,
+              rolledBackRunIds,
               liveRunIds,
               latestUserAuthoredMessageAt,
               latestCompletedRunRequestedAt,
@@ -8738,6 +8753,60 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         )
         .pipe(Effect.mapError(controlReadError(threadId)));
 
+    // Mirrors waitsOnUser for the shell, settlement, and delegated completion.
+    // Queueing a message leaves the active run's secret card open until the message is delivered.
+    const cardStillAsks = () => sql`(
+      (
+        card.run_id IS NULL OR NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_runs r
+          WHERE r.run_id = card.run_id AND r.status = 'rolled_back'
+        )
+      )
+      AND (
+        (card.type = 'secret_request' AND EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_runs active_card_run
+          WHERE active_card_run.run_id = card.run_id
+            AND active_card_run.status IN ('preparing', 'starting', 'running', 'waiting')
+        ))
+        OR NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_messages message
+          WHERE message.thread_id = card.thread_id AND message.role = 'user'
+            AND json_extract(message.payload_json, '$.createdBy') = 'user'
+            AND json_extract(message.payload_json, '$.scheduledTaskId') IS NULL
+            AND NOT ${isIdleCompactionMessage("message")}
+            AND message.updated_at > COALESCE(
+              json_extract(card.payload_json, '$.startedAt'), card.updated_at
+            )
+        )
+      )
+      AND (
+        card.type <> 'link_request' OR NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_runs later
+          WHERE later.thread_id = card.thread_id AND later.status = 'completed'
+            AND later.requested_at > COALESCE(
+              json_extract(card.payload_json, '$.startedAt'), card.updated_at
+            )
+            AND NOT ${isSilentShellRun("later")}
+        )
+      )
+    )`;
+
+    const selectWaitingUserRequestCards = (threadId: ThreadId) =>
+      sql<PayloadRow>`
+        SELECT card.payload_json
+        FROM orchestration_v2_projection_turn_items card
+          INDEXED BY orchestration_v2_projection_turn_items_active_ordinal_idx
+        WHERE card.thread_id = ${threadId}
+          AND card.status IN ('pending', 'running', 'waiting')
+          AND card.type IN ('secret_request', 'link_request')
+          AND card.status = 'waiting'
+          AND ${cardStillAsks()}
+      `.pipe(Effect.flatMap(decodeRows(decodeTurnItemPayload, threadId)));
+
+    const getWaitingUserRequestCards: ProjectionStoreV2Shape["getWaitingUserRequestCards"] = (
+      threadId,
+    ) => selectWaitingUserRequestCards(threadId).pipe(Effect.mapError(controlReadError(threadId)));
+
     const getDelegatedChildControls: ProjectionStoreV2Shape["getDelegatedChildControls"] = (
       threadId,
       { taskIds, windowSize },
@@ -8755,6 +8824,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 turnItemStatuses: ["pending"],
               },
             );
+            const waitingUserRequestCards = yield* selectWaitingUserRequestCards(threadId);
             // Spells migration 84's order and predicate so the window walks that index.
             const windowRows = yield* sql<PayloadRow & { readonly completed_at: string | null }>`
               SELECT payload_json, completed_at FROM orchestration_v2_projection_runs
@@ -8815,6 +8885,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ...records,
               runs: [...runs.values()].toSorted((a, b) => a.ordinal - b.ordinal),
               runsFloor: floor,
+              waitingUserRequestCards,
             };
           }),
         )
@@ -11537,12 +11608,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     )`;
     const latestUserMessageAt = latestUserMessage(false);
     const latestUserAuthoredMessageAt = latestUserMessage(true);
-    const linkReplyAt = sql`CASE WHEN EXISTS (
-      SELECT 1 FROM orchestration_v2_projection_turn_items link
-        INDEXED BY orchestration_v2_projection_turn_items_waiting_link_idx
-      WHERE link.thread_id = t.thread_id
-        AND link.type = 'link_request' AND link.status = 'waiting'
-    ) THEN ${latestUserAuthoredMessageAt} END`;
 
     const selectShellThreadRows = (
       threadId?: ThreadId,
@@ -11645,41 +11710,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 LIMIT 1
               ) AS pending_request_payload_json,
               (
-                SELECT secret.payload_json
-                -- Keep runs outermost and read only live items, so a running run's settled
-                -- history is never fetched. The status IN term must match active_run_idx exactly.
-                FROM orchestration_v2_projection_runs r
-                  INDEXED BY orchestration_v2_projection_runs_thread_status_idx
-                CROSS JOIN orchestration_v2_projection_turn_items secret
-                  INDEXED BY orchestration_v2_projection_turn_items_active_run_idx
-                WHERE r.thread_id = t.thread_id
-                  AND r.status IN ('preparing', 'starting', 'running', 'waiting')
-                  AND secret.thread_id = t.thread_id AND secret.run_id = r.run_id
-                  AND secret.status IN ('pending', 'running', 'waiting')
-                  AND secret.type = 'secret_request' AND secret.status = 'waiting'
-                ORDER BY secret.updated_at DESC, secret.turn_item_id DESC
+                SELECT card.payload_json
+                FROM orchestration_v2_projection_turn_items card
+                  INDEXED BY orchestration_v2_projection_turn_items_active_ordinal_idx
+                WHERE card.thread_id = t.thread_id
+                  AND card.status IN ('pending', 'running', 'waiting')
+                  AND card.type IN ('secret_request', 'link_request') AND card.status = 'waiting'
+                  AND ${cardStillAsks()}
+                ORDER BY card.updated_at DESC, card.turn_item_id DESC
                 LIMIT 1
-              ) AS pending_secret_request_payload_json,
-              (
-                SELECT link.payload_json
-                FROM orchestration_v2_projection_turn_items link
-                  INDEXED BY orchestration_v2_projection_turn_items_waiting_link_idx
-                WHERE link.thread_id = t.thread_id
-                  AND link.type = 'link_request' AND link.status = 'waiting'
-                  -- linkCardStillAsks: a later completed run has moved past the card.
-                  AND NOT EXISTS (
-                    SELECT 1 FROM orchestration_v2_projection_runs later
-                    WHERE later.thread_id = t.thread_id AND later.status = 'completed'
-                      AND later.requested_at > COALESCE(
-                        json_extract(link.payload_json, '$.startedAt'), link.updated_at
-                      )
-                      AND NOT ${isSilentShellRun("later")}
-                  )
-                ORDER BY link.updated_at DESC, link.turn_item_id DESC
-                LIMIT 1
-              ) AS pending_link_request_payload_json,
+              ) AS pending_card_payload_json,
               ${awarenessOnly ? sql`NULL` : latestUserMessageAt} AS latest_user_message_at,
-              ${awarenessOnly ? linkReplyAt : latestUserAuthoredMessageAt} AS latest_user_authored_message_at,
+              ${awarenessOnly ? sql`NULL` : latestUserAuthoredMessageAt} AS latest_user_authored_message_at,
               EXISTS (
                 SELECT 1
                 FROM orchestration_v2_projection_plans plan
@@ -12104,30 +12146,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 WHERE request.thread_id = t.thread_id AND request.status = 'pending'
               )
               AND NOT EXISTS (
-                SELECT 1 FROM orchestration_v2_projection_turn_items link
+                SELECT 1 FROM orchestration_v2_projection_turn_items card
+                  INDEXED BY orchestration_v2_projection_turn_items_active_ordinal_idx
+                WHERE card.thread_id = t.thread_id
+                  AND card.status IN ('pending', 'running', 'waiting')
+                  AND card.type = 'secret_request' AND card.status = 'waiting'
+                  AND ${cardStillAsks()}
+              )
+              AND NOT EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_turn_items card
                   INDEXED BY orchestration_v2_projection_turn_items_waiting_link_idx
-                WHERE link.thread_id = t.thread_id
-                  AND link.type = 'link_request' AND link.status = 'waiting'
-                  -- linkCardStillAsks: once the user writes or a later run completes after the
-                  -- card, it stops asking.
-                  AND NOT EXISTS (
-                    SELECT 1 FROM orchestration_v2_projection_runs later
-                    WHERE later.thread_id = t.thread_id AND later.status = 'completed'
-                      AND later.requested_at > COALESCE(
-                        json_extract(link.payload_json, '$.startedAt'), link.updated_at
-                      )
-                      AND NOT ${isSilentShellRun("later")}
-                  )
-                  AND NOT EXISTS (
-                    SELECT 1 FROM orchestration_v2_projection_messages message
-                    WHERE message.thread_id = t.thread_id AND message.role = 'user'
-                      AND json_extract(message.payload_json, '$.createdBy') = 'user'
-                      AND json_extract(message.payload_json, '$.scheduledTaskId') IS NULL
-                      AND NOT ${isIdleCompactionMessage("message")}
-                      AND message.updated_at > COALESCE(
-                        json_extract(link.payload_json, '$.startedAt'), link.updated_at
-                      )
-                  )
+                WHERE card.thread_id = t.thread_id
+                  AND card.type = 'link_request' AND card.status = 'waiting'
+                  AND ${cardStillAsks()}
               )
             ORDER BY t.updated_at ASC, t.thread_id ASC
           `;
@@ -12334,19 +12365,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           row.latest_user_authored_message_at === null
             ? null
             : DateTime.makeUnsafe(row.latest_user_authored_message_at);
-        const waitingCards = [
-          row.pending_secret_request_payload_json === null
-            ? null
-            : yield* decodeTurnItemPayload(row.pending_secret_request_payload_json),
-          row.pending_link_request_payload_json === null
-            ? null
-            : yield* decodeTurnItemPayload(row.pending_link_request_payload_json),
-        ]
-          .filter((item) => item !== null)
-          .filter(
-            (item) =>
-              item.type !== "link_request" || linkCardStillAsks(item, latestUserAuthoredMessageAt),
-          );
         let pendingRuntimeRequest =
           row.pending_request_payload_json !== null
             ? pendingRuntimeRequestSummary(
@@ -12355,13 +12373,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             : null;
         if (
           (pendingRuntimeRequest === null || pendingRuntimeRequest.kind === "user_input") &&
-          waitingCards.length > 0
+          row.pending_card_payload_json !== null
         ) {
           const waitingCard = secretRequestAsPendingInput(
-            waitingCards.toSorted(
-              (left, right) =>
-                DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
-            )[0] ?? null,
+            yield* decodeTurnItemPayload(row.pending_card_payload_json),
           );
           if (
             waitingCard !== null &&
@@ -12710,6 +12725,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       OR t.thread_id IN (
         SELECT link_request.thread_id FROM orchestration_v2_projection_turn_items link_request
         WHERE link_request.type = 'link_request' AND link_request.status = 'waiting'
+      )
+      OR t.thread_id IN (
+        SELECT secret.thread_id FROM orchestration_v2_projection_turn_items secret
+          INDEXED BY orchestration_v2_projection_turn_items_active_ordinal_idx
+        WHERE secret.status IN ('pending', 'running', 'waiting')
+          AND secret.type = 'secret_request' AND secret.status = 'waiting'
       )
       OR t.thread_id IN (${runlessWorkThreadIds})
       OR t.thread_id IN (
@@ -13294,6 +13315,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getCheckpointRollbackContext: readOnReader(getCheckpointRollbackContext),
       getRunMessage: readOnReader(getRunMessage),
       getDelegatedChildControls: readOnReader(getDelegatedChildControls),
+      getWaitingUserRequestCards: readOnReader(getWaitingUserRequestCards),
       getRun: readOnReader(getRun),
       canStartQueuedRun: readOnReader(canStartQueuedRun),
       getHeldQueuedRuns: readOnReader(getHeldQueuedRuns),

@@ -623,3 +623,143 @@ it.effect("item, timeline and transcript reads carry a running command's live ou
     }),
   );
 });
+it.effect(
+  "waitForThread holds delegated work for a waiting secret card on the kept run, not on an earlier run",
+  () => {
+    const projectId = ProjectId.make("project:thread-management:secret-wait");
+    const threadId = ThreadId.make("thread:thread-management:secret-wait");
+    const layer = makeLayer();
+
+    return Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const now = yield* DateTime.now;
+
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("secret-wait:create"),
+        threadId,
+        projectId,
+        title: "Secret wait",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("secret-wait:run1"),
+        threadId,
+        messageId: MessageId.make("secret-wait:run1"),
+        text: "Earlier run",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const run1 = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      yield* orchestrator.dispatch({
+        type: "secret_request.record",
+        commandId: CommandId.make("secret-wait:run1-card-open"),
+        threadId,
+        runId: run1.id,
+        nodeId: run1.rootNodeId!,
+        turnItemId: TurnItemId.make("turn-item:secret-wait:run1"),
+        label: "Old key",
+        reason: "From earlier run",
+        secretStatus: "pending",
+      });
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("secret-wait:run1-done"),
+            type: "run.updated",
+            threadId,
+            runId: run1.id,
+            occurredAt: now,
+            payload: { ...run1, status: "completed", startedAt: now, completedAt: now },
+          },
+        ],
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("secret-wait:run2"),
+        threadId,
+        messageId: MessageId.make("secret-wait:run2"),
+        text: "Watched run",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const run2 = (yield* orchestrator.getThreadProjection(threadId)).runs[1]!;
+      const run2CardId = TurnItemId.make("turn-item:secret-wait:run2");
+      yield* orchestrator.dispatch({
+        type: "secret_request.record",
+        commandId: CommandId.make("secret-wait:run2-card-open"),
+        threadId,
+        runId: run2.id,
+        nodeId: run2.rootNodeId!,
+        turnItemId: run2CardId,
+        label: "API key",
+        reason: "Needed for deploy",
+        secretStatus: "pending",
+      });
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("secret-wait:run2-done"),
+            type: "run.updated",
+            threadId,
+            runId: run2.id,
+            occurredAt: now,
+            payload: { ...run2, status: "completed", startedAt: now, completedAt: now },
+          },
+        ],
+      });
+
+      const held = yield* threads
+        .waitForThread({
+          projectId,
+          threadId,
+          runId: run2.id,
+          untilDelegatedWorkSettled: true,
+          timeoutMs: 50,
+        })
+        .pipe(Effect.forkChild);
+      yield* TestClock.adjust("50 millis");
+      expect(yield* Fiber.join(held)).toMatchObject({ timedOut: true });
+
+      yield* orchestrator.dispatch({
+        type: "secret_request.record",
+        commandId: CommandId.make("secret-wait:run2-card-saved"),
+        threadId,
+        runId: run2.id,
+        nodeId: run2.rootNodeId!,
+        turnItemId: run2CardId,
+        label: "API key",
+        reason: "Needed for deploy",
+        secretStatus: "saved",
+      });
+
+      const settled = yield* threads
+        .waitForThread({
+          projectId,
+          threadId,
+          runId: run2.id,
+          untilDelegatedWorkSettled: true,
+          timeoutMs: 50,
+        })
+        .pipe(Effect.forkChild);
+      yield* TestClock.adjust("50 millis");
+      expect(yield* Fiber.join(settled)).toMatchObject({
+        timedOut: false,
+        resultRun: { id: run2.id, status: "completed" },
+      });
+    }).pipe(Effect.provide(layer));
+  },
+);
