@@ -64,8 +64,8 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
     '<p dir="ltr"><a href="./.gitignore:3">.gitignore</a> and <a href="./README.md:3">README.md</a> and <a href="file:2026/report.md">report</a></p>',
   ],
   [
-    "[a.ts](src\\a.ts:3) and [notes](~\\work\\notes.md:3) and [share](\\\\\\\\host\\share\\a.ts:3) and [n](notes%5C100%.md:3)",
-    '<p dir="ltr"><a href="src/a.ts:3">a.ts</a> and <a href="~/work/notes.md:3">notes</a> and <a href="./%5C%5Chost%5Cshare%5Ca.ts:3">share</a> and <a href="./notes%5C100%.md:3">n</a></p>',
+    "[a.ts](src\\a.ts:3) and [notes](~\\work\\notes.md:3) and [share](\\\\\\\\host\\share\\a.ts:3) and [n](notes%5C100%.md:3) and [raw](notes%5C%FF.md:3)",
+    '<p dir="ltr"><a href="src/a.ts:3">a.ts</a> and <a href="~/work/notes.md:3">notes</a> and <a href="./%5C%5Chost%5Cshare%5Ca.ts:3">share</a> and <a href="notes/100%.md:3">n</a> and <a href="./notes%5C%FF.md:3">raw</a></p>',
   ],
   [
     'Read :codex-file-citation[a.ts]{path="src/a.ts" line_range_start="3"} and [x :codex-file-citation[b]{path="b.ts"}](u).',
@@ -543,6 +543,21 @@ describe("wordsHast", () => {
     );
     expect(html).not.toMatch(/onload|javascript|position|<a |<script/);
     expect(html).toContain('aria-label="y"');
+  });
+
+  it("renders bare spaced local image paths and preserves following source offsets", () => {
+    const markdown =
+      "![Flaming Star](/home/user/Photos/Flaming Star Nebula (IC 405) - close-up.png)\n\n- [ ] Check mosaic";
+    const tree = wordsHast(markdown, ASSISTANT);
+    expect(toHtml(tree)).toContain(
+      'src="/home/user/Photos/Flaming%20Star%20Nebula%20(IC%20405)%20-%20close-up.png"',
+    );
+    const list = tree.children.find((child) => child.type === "element" && child.tagName === "ul");
+    const item =
+      list?.type === "element"
+        ? list.children.find((child) => child.type === "element" && child.tagName === "li")
+        : undefined;
+    expect(item?.position?.start.offset).toBe(markdown.indexOf("- [ ] Check mosaic"));
   });
 });
 

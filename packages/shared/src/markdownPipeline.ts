@@ -18,7 +18,10 @@ import {
   remarkKeepLeadingWhitespace,
 } from "./markdownLeadingWhitespace.ts";
 import { remarkCodexDirectives } from "./codexMarkdownDirectives.ts";
-import { absoluteFilePathMatches } from "./markdownLinks.ts";
+import {
+  absoluteFilePathMatches,
+  normalizeMarkdownSpacedFileDestinations,
+} from "./markdownLinks.ts";
 import { remarkEndAutolinksAtScriptPunctuation } from "./markdownScriptPunctuationAutolinks.ts";
 import { isWindowsAbsolutePath, isWindowsDrivePath } from "./path.ts";
 import {
@@ -600,8 +603,9 @@ export function chatMarkdownImageSources(markdown: string): Array<string> {
     }
     node.children?.forEach(visit);
   };
+  const normalized = normalizeMarkdownSpacedFileDestinations(markdown);
   const processor = (imageSourceProcessor ??= createImageSourceProcessor());
-  visit(processor.runSync(processor.parse(markdown)) as ImageSourceNode);
+  visit(processor.runSync(processor.parse(normalized)) as ImageSourceNode);
   return sources;
 }
 

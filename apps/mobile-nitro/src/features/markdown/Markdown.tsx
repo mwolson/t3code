@@ -1,3 +1,4 @@
+import { normalizeMarkdownSpacedFileDestinations } from "@t3tools/shared/markdownLinks";
 import { T3MarkdownView } from "app-t3markdown";
 import { memo, type ReactNode, useCallback } from "react";
 import { registerView, type SharedViewProps, View, viewPropsSetters } from "nitro-ui-renderer";
@@ -65,6 +66,12 @@ const NativeMarkdown = registerView("T3MarkdownView", () => new T3MarkdownView()
   },
 });
 
+function prepareMarkdown(text: string, windowsDrivePaths?: boolean) {
+  return normalizeMarkdownSpacedFileDestinations(
+    markdownWithMultilineFileLinks(markdownWithHtmlImages(text), windowsDrivePaths),
+  );
+}
+
 let prewarmHost: T3MarkdownView | null = null;
 
 /** Pre-parses and pre-lays out non-streaming markdown off the scroll critical path. */
@@ -89,15 +96,12 @@ export function prewarmMarkdown(
     const parts = markdownParts(text);
     for (const part of parts) {
       if (part.kind !== "markdown" || part.text.trim().length === 0) continue;
-      const prepared = markdownWithMultilineFileLinks(
-        markdownWithHtmlImages(part.text),
-        windowsDrivePaths,
-      );
+      const prepared = prepareMarkdown(part.text, windowsDrivePaths);
       prewarmHost.prewarm(prepared, styleJson, markdownLinksJson(prepared, fileColor), width);
     }
     return;
   }
-  const prepared = markdownWithMultilineFileLinks(markdownWithHtmlImages(text), windowsDrivePaths);
+  const prepared = prepareMarkdown(text, windowsDrivePaths);
   prewarmHost.prewarm(prepared, styleJson, markdownLinksJson(prepared, fileColor), width);
 }
 
@@ -209,10 +213,7 @@ const MarkdownText = memo(function MarkdownText(props: {
   const typography = useAppearanceTypography();
   const m = useMessages();
   const styleJson = markdownStyleJson(theme, m, typography, props.variant, props.windowsDrivePaths);
-  const preparedText = markdownWithMultilineFileLinks(
-    markdownWithHtmlImages(props.text),
-    props.windowsDrivePaths,
-  );
+  const preparedText = prepareMarkdown(props.text, props.windowsDrivePaths);
   const linksJson = joinLinksJson(
     props.linksJson ?? "",
     markdownLinksJson(preparedText, fileLinkColor(theme)),
