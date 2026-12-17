@@ -108,8 +108,10 @@ import {
   beginNewChatFromPullRequest,
   loadSavedNewChatDrafts,
   newChatDraftAtom,
+  newChatSent,
   reopenNewChatDraft,
   resetNewChat,
+  sendNewChat,
   startNewChat,
   updateNewChat,
 } from "./newChat.ts";
@@ -224,4 +226,22 @@ it("saves a closed draft's attachments, model and runtime mode with it", async (
     modelSelection,
     runtimeMode: "approval-required",
   });
+});
+
+it("holds an incoming share until the sent draft is reset, and releases it when the send throws", async () => {
+  const sent = appAtomRegistry.get(newChatDraftAtom)!;
+  const outbox = Promise.withResolvers<{ readonly queued: boolean }>();
+  enqueueNewChat.mockReturnValueOnce(outbox.promise);
+  const sending = sendNewChat(sent.threadId, async () => {
+    await send();
+    resetNewChat(sent);
+  });
+  const shareTarget = newChatSent(sent.threadId).then(() => appAtomRegistry.get(newChatDraftAtom));
+  outbox.resolve({ queued: true });
+  expect(await shareTarget).not.toBe(sent);
+  await sending;
+
+  const failing = sendNewChat(sent.threadId, () => Promise.reject(new Error("disk full")));
+  await newChatSent(sent.threadId);
+  await expect(failing).rejects.toThrow("disk full");
 });
