@@ -4,9 +4,14 @@ import {
   type UserProfileCustomPage,
   UserProfileView,
 } from "@clerk/expo/native-components";
+import { useGT } from "gt-react-native";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
 
+import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { AppText as Text } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
+import { useClerkLoadRetry } from "./clerkLoadRecovery";
 import { T3ConnectProfilePage } from "./T3ConnectProfilePage";
 
 const USER_PROFILE_CUSTOM_PAGES = [
@@ -36,7 +41,9 @@ export function AccountView(props: { readonly onClose: () => void }) {
 
   return (
     <View collapsable={false} className="flex-1 overflow-hidden bg-sheet">
-      {shownSignedIn === null ? null : shownSignedIn ? (
+      {shownSignedIn === null ? (
+        <ClerkLoadPendingView />
+      ) : shownSignedIn ? (
         <UserProfileView
           customPages={USER_PROFILE_CUSTOM_PAGES}
           isDismissible={false}
@@ -45,6 +52,27 @@ export function AccountView(props: { readonly onClose: () => void }) {
       ) : (
         <AuthView isDismissible={false} onHostBack={onClose} />
       )}
+    </View>
+  );
+}
+
+function ClerkLoadPendingView() {
+  const gt = useGT();
+  const retry = useClerkLoadRetry();
+  return (
+    <View collapsable={false} className="flex-1 items-center justify-center gap-4 px-8">
+      <AppActivityIndicator />
+      <Text className="text-center text-base font-t3-bold text-foreground">
+        {gt`Checking ${{ product: "T3 Account" }}`}
+      </Text>
+      {retry ? (
+        <>
+          <Text className="text-center text-sm leading-normal text-foreground-muted">
+            {gt`${{ product: "T3 Account" }} did not load. Retry without clearing app data.`}
+          </Text>
+          <Button label={gt`Retry`} onPress={retry} />
+        </>
+      ) : null}
     </View>
   );
 }
