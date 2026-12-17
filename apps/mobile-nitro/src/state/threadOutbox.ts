@@ -17,7 +17,6 @@ import {
   MessageId,
   ModelSelection,
   OrchestrationMessageContext,
-  PastedTextAttachmentSource,
   ProjectId,
   ProviderInteractionMode,
   RuntimeMode,
@@ -32,7 +31,11 @@ import { msg } from "gt-i18n";
 
 import { m as mNow } from "../i18n/messages.ts";
 import { t3Platform } from "../platform/native.ts";
-import { discardAttachmentFiles, uploadAttachmentsForSend } from "./composerAttachments.ts";
+import {
+  discardAttachmentFiles,
+  SavedDraftAttachment,
+  uploadAttachmentsForSend,
+} from "./composerAttachments.ts";
 import { environmentShell } from "./environments.ts";
 import { alert } from "../ui/uikit.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -54,26 +57,13 @@ import { gitEnvironment } from "./vcs.ts";
  */
 const OUTBOX_FILE = "thread-outbox.json";
 
-const QueuedAttachment = Schema.Struct({
-  id: Schema.String,
-  kind: Schema.Literals(["image", "video", "file"]),
-  path: Schema.String,
-  name: Schema.String,
-  mimeType: Schema.String,
-  sizeBytes: Schema.Number,
-  width: Schema.Number,
-  height: Schema.Number,
-  thumbnailPath: Schema.String,
-  source: Schema.optional(PastedTextAttachmentSource),
-});
-
 const QueuedNewChat = Schema.Struct({
   environmentId: EnvironmentId,
   threadId: ThreadId,
   messageId: MessageId,
   commandId: CommandId,
   text: Schema.String,
-  attachments: Schema.Array(QueuedAttachment),
+  attachments: Schema.Array(SavedDraftAttachment),
   title: Schema.String,
   modelSelection: ModelSelection,
   runtimeMode: RuntimeMode,
@@ -158,14 +148,14 @@ export const launchingChatsAtom = Atom.make((get) => {
   );
 }).pipe(Atom.withLabel("nitro:thread-outbox:sending"));
 
-export type PendingTask = QueuedNewChat & { readonly key: string };
+export type PendingTask = QueuedNewChat & { readonly kind: "pending"; readonly key: string };
 
 /** apps/mobile's "Unsent" rows: queued chats not being sent, newest first. */
 export const pendingTasksAtom = Atom.make((get): ReadonlyArray<PendingTask> => {
   const sending = new Set(get(launchingChatsAtom).map((chat) => chat.messageId));
   return get(threadOutboxAtom)
     .filter((chat) => !sending.has(chat.messageId))
-    .map((chat) => ({ ...chat, key: `pending-task:${chat.messageId}` }))
+    .map((chat) => ({ ...chat, kind: "pending" as const, key: `pending-task:${chat.messageId}` }))
     .toSorted((left, right) => right.createdAt.localeCompare(left.createdAt));
 }).pipe(Atom.withLabel("nitro:thread-outbox:pending-tasks"));
 
