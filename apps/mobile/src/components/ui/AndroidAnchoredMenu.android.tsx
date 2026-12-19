@@ -44,6 +44,8 @@ export type AndroidAnchoredMenuProps = {
   readonly actions: readonly MenuAction[];
   readonly title?: string;
   readonly onPressAction?: MenuComponentProps["onPressAction"];
+  readonly accessible?: AccessibilityProps["accessible"];
+  readonly accessibilityRole?: AccessibilityProps["accessibilityRole"];
   readonly accessibilityLabel?: AccessibilityProps["accessibilityLabel"];
   readonly accessibilityHint?: AccessibilityProps["accessibilityHint"];
   readonly accessibilityState?: AccessibilityProps["accessibilityState"];
@@ -295,7 +297,8 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
       ) : (
         <Pressable
           ref={setAnchorNode}
-          accessibilityRole="button"
+          accessible={props.accessible}
+          accessibilityRole={props.accessibilityRole ?? "button"}
           accessibilityLabel={triggerLabel}
           accessibilityHint={triggerHint}
           accessibilityState={triggerState}
