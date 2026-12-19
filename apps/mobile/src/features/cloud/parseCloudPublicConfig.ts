@@ -1,6 +1,8 @@
 import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import * as Schema from "effect/Schema";
 
+import { resolvePersonalBackgroundRoute } from "./personalBackgroundRoute";
+
 export interface CloudPublicConfig {
   readonly clerk: {
     readonly publishableKey: string | null;
@@ -22,9 +24,12 @@ type UntrustedSection<T> = {
 };
 
 type ExpoExtra =
-  | {
+  | ({
       readonly [Section in keyof CloudPublicConfig]?: UntrustedSection<CloudPublicConfig[Section]>;
-    }
+    } & {
+      readonly iosPersonalTeamBuild?: unknown;
+      readonly iosPushRelay?: unknown;
+    })
   | undefined;
 
 function trimNonEmpty(value: unknown): string | null {
@@ -55,9 +60,15 @@ export class BackgroundRelayUrlInvalidError extends Schema.TaggedError<Backgroun
 
 export function parseCloudPublicConfig(extra: ExpoExtra) {
   const rawBackgroundUrl = trimNonEmpty(extra?.relay?.backgroundUrl);
-  const backgroundUrl =
-    rawBackgroundUrl === null ? null : normalizeSecureRelayUrl(rawBackgroundUrl);
-  if (rawBackgroundUrl !== null && backgroundUrl === null) {
+  const personal = extra?.iosPersonalTeamBuild === true;
+  const personalRoute = personal ? resolvePersonalBackgroundRoute(extra) : null;
+  let backgroundUrl: string | null;
+  if (personalRoute) {
+    backgroundUrl = personalRoute.kind === "private" ? personalRoute.url : null;
+  } else {
+    backgroundUrl = rawBackgroundUrl === null ? null : normalizeSecureRelayUrl(rawBackgroundUrl);
+  }
+  if (!personal && rawBackgroundUrl !== null && backgroundUrl === null) {
     throw new BackgroundRelayUrlInvalidError();
   }
   return {
