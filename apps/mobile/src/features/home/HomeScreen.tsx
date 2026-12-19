@@ -811,7 +811,7 @@ export function HomeScreen(props: HomeScreenProps) {
         providerInstance={resolveProviderInstance(thread)}
         providers={providersByEnvironmentId.get(thread.environmentId)}
         environmentLabel={
-          environmentLabelsById.size > 1
+          item.item.outline || environmentLabelsById.size > 1
             ? (environmentLabelsById.get(thread.environmentId) ?? null)
             : null
         }
