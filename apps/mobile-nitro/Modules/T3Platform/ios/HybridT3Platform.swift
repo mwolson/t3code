@@ -255,11 +255,17 @@ final class HybridT3Platform: HybridT3PlatformSpec {
 
   func getAppBuild() throws -> AppBuild {
     let info = Bundle.main.infoDictionary ?? [:]
+    let configuredAps = (info["T3ApsEnvironment"] as? String)?
+      .trimmingCharacters(in: .whitespacesAndNewlines)
     #if DEBUG
-    let apsEnvironment = "sandbox"
+    let defaultApsEnvironment = "sandbox"
     #else
-    let apsEnvironment = "production"
+    let defaultApsEnvironment = "production"
     #endif
+    let apsEnvironment =
+      (configuredAps == "sandbox" || configuredAps == "production")
+      ? configuredAps!
+      : defaultApsEnvironment
     return MainActor.assumeIsolated {
       AppBuild(
         bundleId: Bundle.main.bundleIdentifier ?? "",
