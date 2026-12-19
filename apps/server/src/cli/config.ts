@@ -201,6 +201,7 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
       preferred: number,
       host: string | undefined,
     ) => Effect.Effect<number, NetService.NetError | CliError.UserError>;
+    readonly readOnly?: boolean;
   },
 ) {
   const { findAvailablePort } = yield* NetService.NetService;
@@ -286,7 +287,7 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     }
   }
   const serverTracePath = env.traceFile ?? derivedPaths.serverTracePath;
-  if (options?.prepareDirectories !== false) {
+  if (options?.prepareDirectories !== false && !options?.readOnly) {
     yield* fs.makeDirectory(cwd, { recursive: true });
     yield* ServerConfig.ensureServerDirectories(derivedPaths);
     yield* fs.makeDirectory(path.dirname(serverTracePath), { recursive: true });
@@ -485,7 +486,11 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
 export const resolveCliAuthConfig = (
   flags: CliAuthLocationFlags,
   cliLogLevel: Option.Option<LogLevel.LogLevel>,
-  options?: { readonly quietLogs?: boolean; readonly prepareDirectories?: boolean },
+  options?: {
+    readonly quietLogs?: boolean;
+    readonly prepareDirectories?: boolean;
+    readonly readOnly?: boolean;
+  },
 ) => {
   const resolved = resolveServerConfig(
     {
