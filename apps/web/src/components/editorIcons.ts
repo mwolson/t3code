@@ -6,6 +6,7 @@ import {
   AntigravityIcon,
   CursorIcon,
   DevinIcon,
+  EmacsIcon,
   FileExplorerIcon,
   FinderIcon,
   type Icon,
@@ -40,6 +41,11 @@ export interface EditorIconOption {
 /** Editor logos in picker order. */
 export function editorIconOptions(platform: string): ReadonlyArray<EditorIconOption> {
   return [
+    {
+      Icon: EmacsIcon,
+      value: "emacsclient",
+      kind: "brand",
+    },
     {
       Icon: CursorIcon,
       value: "cursor",
