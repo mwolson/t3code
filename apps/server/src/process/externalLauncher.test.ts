@@ -1765,3 +1765,90 @@ it.effect("opens JetBrains IDEs on Windows through idea64.exe when bin is on PAT
     );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it.effect("discovers and opens directories in Emacs Client with magit-status", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-emacsclient-dir-" });
+    const bin = path.join(home, ".local", "bin");
+    const repoDir = path.join(home, 'repo "quoted"');
+    const executable = path.join(bin, "emacsclient");
+    yield* fs.makeDirectory(bin, { recursive: true });
+    yield* fs.makeDirectory(repoDir, { recursive: true });
+    yield* fs.writeFileString(executable, "#!/bin/sh\n");
+    yield* fs.chmod(executable, 0o755);
+    let spawned: ChildProcess.StandardCommand | undefined;
+    yield* Effect.gen(function* () {
+      const launcher = yield* ExternalLauncher.ExternalLauncher;
+      assert.include(yield* launcher.resolveAvailableEditors(), "emacsclient");
+      yield* launcher.launchEditor({
+        editor: "emacsclient",
+        cwd: repoDir,
+        position: {},
+      });
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          platform: "linux",
+          env: { HOME: home, PATH: "" },
+          path: withSystemBin(path, path.join(home, "system-bin")),
+          onSpawn: (command) => {
+            spawned = command;
+          },
+        }),
+      ),
+    );
+    assert.ok(spawned);
+    assert.equal(spawned.command, executable);
+    const escapedDir = repoDir.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
+    assert.deepEqual(spawned.args, [
+      "--alternate-editor=",
+      "--reuse-frame",
+      "-n",
+      "--eval",
+      `(progn (select-frame-set-input-focus (selected-frame)) (let ((dir "${escapedDir}")) (if (and (require 'magit nil t) (magit-toplevel dir)) (magit-status dir) (dired dir))))`,
+    ]);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("opens positioned files in Emacs Client", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-emacsclient-file-" });
+    const bin = path.join(home, ".local", "bin");
+    const executable = path.join(bin, "emacsclient");
+    yield* fs.makeDirectory(bin, { recursive: true });
+    yield* fs.writeFileString(executable, "#!/bin/sh\n");
+    yield* fs.chmod(executable, 0o755);
+    let spawned: ChildProcess.StandardCommand | undefined;
+    yield* Effect.gen(function* () {
+      const launcher = yield* ExternalLauncher.ExternalLauncher;
+      yield* launcher.launchEditor({
+        editor: "emacsclient",
+        cwd: "/workspace/file.ts:12:4",
+      });
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          platform: "linux",
+          env: { HOME: home, PATH: "" },
+          path: withSystemBin(path, path.join(home, "system-bin")),
+          onSpawn: (command) => {
+            spawned = command;
+          },
+        }),
+      ),
+    );
+    assert.ok(spawned);
+    assert.equal(spawned.command, executable);
+    assert.deepEqual(spawned.args, [
+      "--alternate-editor=",
+      "--reuse-frame",
+      "-n",
+      "+12:4",
+      "/workspace/file.ts",
+    ]);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
