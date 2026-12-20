@@ -1,7 +1,12 @@
 import * as Schema from "effect/Schema";
 import { PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
-export const EditorLaunchStyle = Schema.Literals(["direct-path", "goto", "line-column"]);
+export const EditorLaunchStyle = Schema.Literals([
+  "direct-path",
+  "goto",
+  "line-column",
+  "emacsclient",
+]);
 export type EditorLaunchStyle = typeof EditorLaunchStyle.Type;
 
 type EditorDefinition = {
@@ -15,6 +20,13 @@ type EditorDefinition = {
 };
 
 export const EDITORS = [
+  {
+    id: "emacsclient",
+    label: "Emacs Client",
+    commands: ["emacsclient"],
+    launchStyle: "emacsclient",
+    remoteScheme: "tramp",
+  },
   {
     id: "cursor",
     label: "Cursor",
@@ -226,6 +238,15 @@ export const buildRemoteOpenUrl = (input: {
   const posixPath = input.absolutePath.replaceAll("\\", "/");
   const rootedPath = posixPath.startsWith("/") ? posixPath : `/${posixPath}`;
   const encodedHost = encodeURIComponent(input.host);
+  if (input.editor === "emacsclient") {
+    const encodedTrampPath = rootedPath.split("/").map(encodeURIComponent).join("/");
+    const trampDestination =
+      input.username === undefined
+        ? encodedHost
+        : `${encodeURIComponent(input.username)}@${encodedHost}`;
+    const query = input.isFile ? "?kind=file" : "?kind=dir";
+    return `${scheme}://sshx/${trampDestination}${encodedTrampPath}${query}`;
+  }
   if (input.editor === "zed") {
     // Zed roots paths on the system drive, so omit the Windows drive prefix.
     const zedPath = /^[Cc]:[\\/]/.test(input.absolutePath) ? rootedPath.slice(3) : rootedPath;

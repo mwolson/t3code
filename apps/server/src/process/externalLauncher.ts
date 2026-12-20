@@ -145,6 +145,10 @@ function parseTargetPathAndPosition(target: string): Option.Option<TargetPathAnd
   });
 }
 
+function escapeElispStringLiteral(input: string): string {
+  return `"${input.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
+}
+
 function resolveCommandEditorArgs(
   editor: (typeof EDITORS)[number],
   target: string,
@@ -170,6 +174,25 @@ function resolveCommandEditorArgs(
   switch (editor.launchStyle) {
     case "direct-path":
       return [positionedTarget];
+    case "emacsclient": {
+      const base = ["--alternate-editor=", "--reuse-frame", "-n"];
+      if (isDirectory) {
+        const dir = escapeElispStringLiteral(target);
+        return [
+          ...base,
+          "--eval",
+          `(progn (select-frame-set-input-focus (selected-frame)) (let ((dir ${dir})) (if (and (require 'magit nil t) (magit-toplevel dir)) (magit-status dir) (dired dir))))`,
+        ];
+      }
+      return Option.match(parsedTarget, {
+        onNone: () => [...base, target],
+        onSome: ({ path, line, column }) => [
+          ...base,
+          `+${line}${Option.match(column, { onNone: () => "", onSome: (value) => `:${value}` })}`,
+          path,
+        ],
+      });
+    }
     case "goto":
       // An existing folder wins over a position: `build:2026` is a legal folder name.
       // Without a window flag, VS Code's window settings may replace the user's last active window.
@@ -586,7 +609,7 @@ const resolveEditorLaunch = Effect.fn("resolveEditorLaunch")(function* (
     }
     const { command, baseArgs } = resolved.value;
     const isDirectory =
-      editorDef.launchStyle === "goto" &&
+      (editorDef.launchStyle === "goto" || editorDef.launchStyle === "emacsclient") &&
       (yield* (yield* FileSystem.FileSystem).stat(target).pipe(
         Effect.map((info) => info.type === "Directory"),
         Effect.orElseSucceed(() => false),

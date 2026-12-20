@@ -199,6 +199,9 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
       };
       candidates.push(path.join(toolbox.dir, command));
     }
+    if (editor.id === "emacsclient") {
+      candidates.push("/opt/homebrew/bin/emacsclient", "/usr/local/bin/emacsclient");
+    }
   } else if (platform === "win32") {
     const roots = [
       ...(env.LOCALAPPDATA ? [path.join(env.LOCALAPPDATA, "Programs")] : []),
