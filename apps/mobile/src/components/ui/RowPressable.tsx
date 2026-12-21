@@ -3,6 +3,7 @@ import { Platform, Pressable, View } from "react-native";
 import { GestureDetector } from "react-native-gesture-handler";
 
 import { cn } from "../../lib/cn";
+import { useSidebarEdgePressGuard } from "../../lib/sidebar-edge-touch";
 import { useHoverGesture } from "../../lib/useHoverGesture";
 
 // iPhones do not emit pointer hover events; skipping Gesture.Hover() avoids mounting a native
@@ -50,9 +51,10 @@ export function RowPressable({
   readonly interactionClassName?: string;
   readonly interactionOpacity?: number;
 }) {
+  const edgeGuard = useSidebarEdgePressGuard(props);
   if (!SUPPORTS_POINTER_HOVER) {
     return (
-      <Pressable {...props} className={cn("relative overflow-hidden", className)}>
+      <Pressable {...props} {...edgeGuard} className={cn("relative overflow-hidden", className)}>
         {children}
       </Pressable>
     );
@@ -60,6 +62,7 @@ export function RowPressable({
   return (
     <HoverableRowPressable
       {...props}
+      {...edgeGuard}
       className={className}
       interactionClassName={interactionClassName}
       interactionOpacity={interactionOpacity}
