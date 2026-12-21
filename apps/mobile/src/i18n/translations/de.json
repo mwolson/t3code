@@ -706,6 +706,7 @@
   ],
   "1f2a2df3d9d79339": [["section"], " (", ["count"], ")"],
   "d5b0e09ba936e07b": "In Arbeit",
+  "06d824749013e56a": "Neuer Thread in Gruppe",
   "7a5fe3b80532692e": "Gruppe zurückstellen",
   "9d9449dceadb1b2c": [
     [
@@ -14804,5 +14805,6 @@
   "8e371011c030c973": ["+", ["percent"], " % in ", ["duration"]],
   "69b9a667f6add019": ["Referenz in ", ["source"]],
   "e6c146f0658a3f90": "Wartet auf",
-  "66f15c9cdaf8ad9f": "Diese Datei kann hier nicht in der Vorschau angezeigt werden. Speichere oder teile sie, um sie in einer anderen App zu öffnen."
+  "66f15c9cdaf8ad9f": "Diese Datei kann hier nicht in der Vorschau angezeigt werden. Speichere oder teile sie, um sie in einer anderen App zu öffnen.",
+  "3054a3b9fe618eeb": ["In Gruppe ", ["name"]]
 }

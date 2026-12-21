@@ -691,6 +691,7 @@
   ],
   "1f2a2df3d9d79339": [["section"], " (", ["count"], ")"],
   "d5b0e09ba936e07b": "Trabalhando",
+  "06d824749013e56a": "Nova thread no grupo",
   "7a5fe3b80532692e": "Adiar grupo",
   "9d9449dceadb1b2c": [
     [
@@ -14756,5 +14757,6 @@
   "8e371011c030c973": ["+", ["percent"], "% em ", ["duration"]],
   "69b9a667f6add019": ["Referência em ", ["source"]],
   "e6c146f0658a3f90": "Aguardando",
-  "66f15c9cdaf8ad9f": "Este arquivo não pode ser visualizado aqui. Salve ou compartilhe para abri-lo em outro aplicativo."
+  "66f15c9cdaf8ad9f": "Este arquivo não pode ser visualizado aqui. Salve ou compartilhe para abri-lo em outro aplicativo.",
+  "3054a3b9fe618eeb": ["No grupo ", ["name"]]
 }

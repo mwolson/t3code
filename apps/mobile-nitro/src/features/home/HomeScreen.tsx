@@ -390,6 +390,7 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
   group: (left, right) =>
     threadGroupHeadingsEqual(left.data.heading, right.data.heading) &&
     left.data.sharedWakeLabelText === right.data.sharedWakeLabelText &&
+    left.data.canNewThread === right.data.canNewThread &&
     left.data.canEdit === right.data.canEdit &&
     left.data.canPin === right.data.canPin &&
     left.data.canSettle === right.data.canSettle &&
@@ -1410,6 +1411,23 @@ function ChatsContent() {
           ]
         : [];
     const listRows: ListItem<Rows>[] = [];
+    const newThreadGroupIds = new Set<string>();
+    for (const thread of shells) {
+      const groupId = thread.group?.id;
+      if (groupId === undefined || thread.archivedAt !== null || newThreadGroupIds.has(groupId)) {
+        continue;
+      }
+      const project = projectByKey.get(`${thread.environmentId}:${thread.projectId}`);
+      if (
+        project !== undefined &&
+        project.archivedAt == null &&
+        listEnvironments.activeReorderEnvironmentIds.has(thread.environmentId) &&
+        listEnvironments.threadGroupsEnvironmentIds.has(thread.environmentId) &&
+        operateScopes.get(thread.environmentId)?.canOperate === true
+      ) {
+        newThreadGroupIds.add(groupId);
+      }
+    }
     let includesThread = false;
     for (const entry of items) {
       if (entry.type === "list-thread") {
@@ -1426,6 +1444,7 @@ function ChatsContent() {
           data: {
             heading: entry.heading,
             sharedWakeLabelText: entry.sharedWakeLabelText,
+            canNewThread: newThreadGroupIds.has(entry.heading.group.id),
             ...threadGroupHeadingPermissions({
               heading: entry.heading,
               canOperate: (id) => operateScopes.get(id)?.canOperate === true,
@@ -1574,11 +1593,13 @@ function ChatsContent() {
     contextFor,
     labelByEnvironmentId,
     machineByEnvironmentId,
+    projectByKey,
     projectIconFallbacksByKey,
     operateScopes,
     listEnvironments,
     settlementEnvironmentIds,
     snoozeEnvironmentIds,
+    shells,
     folderScopeByKey,
     preferredFolderProjectRef,
     toggleProjectFolder,

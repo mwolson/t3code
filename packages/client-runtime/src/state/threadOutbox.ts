@@ -6,6 +6,7 @@ import {
   type ProjectId,
   type ProviderInteractionMode,
   type RuntimeMode,
+  type ThreadGroup,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -95,6 +96,7 @@ export interface PendingThreadCreationInput {
     readonly branch: string | null;
     readonly workspaceMode: "local" | "worktree";
     readonly worktreePath: string | null;
+    readonly group?: ThreadGroup;
   };
 }
 
@@ -114,6 +116,7 @@ export function pendingThreadCreationShell(
     runtimeMode: input.runtimeMode ?? DEFAULT_RUNTIME_MODE,
     interactionMode: input.interactionMode ?? DEFAULT_PROVIDER_INTERACTION_MODE,
     branch: creation.branch,
+    ...(creation.group === undefined ? {} : { group: creation.group }),
     pullRequests: [],
     worktreePath: creation.workspaceMode === "worktree" ? null : creation.worktreePath,
     linkedPullRequest: null,

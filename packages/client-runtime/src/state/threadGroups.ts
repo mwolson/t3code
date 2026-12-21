@@ -1,5 +1,11 @@
 import { resolveSidebarRowLayout, type SidebarRowLayout } from "../threadRowLayout.ts";
-import type { ProjectIconColor, ThreadGroup } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  ProjectIconColor,
+  ProjectId,
+  ScopedProjectRef,
+  ThreadGroup,
+} from "@t3tools/contracts";
 import {
   legacyThreadPullRequestKey,
   resolveThreadCurrentPullRequestLink,
@@ -336,4 +342,57 @@ export function threadGroupName(raw: string) {
     .replace(/\p{Surrogate}$/u, "")
     .trim();
   return name.length > 0 ? name : null;
+}
+
+export interface ThreadGroupDestination {
+  readonly projectRef: ScopedProjectRef;
+  readonly projectLabel: string;
+  /** Shown when destinations span more than one machine. */
+  readonly environmentLabel: string | null;
+}
+
+/**
+ * Where "New thread in group" can start a thread: each project and machine that holds a member
+ * of the group, in member order. `projectLabel` returns null where a thread cannot start: the
+ * project is gone or archived, or its machine is offline, has Thread groups off, or does not
+ * let this client start threads.
+ */
+export function threadGroupDestinations(input: {
+  readonly members: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly projectId: ProjectId;
+  }>;
+  readonly projectLabel: (projectRef: ScopedProjectRef) => string | null;
+  readonly environmentLabel: (environmentId: EnvironmentId) => string | null;
+}): ThreadGroupDestination[] {
+  const seen = new Set<string>();
+  const destinations: Array<Omit<ThreadGroupDestination, "environmentLabel">> = [];
+  for (const { environmentId, projectId } of input.members) {
+    const key = `${environmentId}:${projectId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const projectRef = { environmentId, projectId };
+    const projectLabel = input.projectLabel(projectRef);
+    if (projectLabel !== null) destinations.push({ projectRef, projectLabel });
+  }
+  const machines = new Set(destinations.map(({ projectRef }) => projectRef.environmentId));
+  return destinations.map((destination) => ({
+    ...destination,
+    environmentLabel:
+      machines.size > 1 ? input.environmentLabel(destination.projectRef.environmentId) : null,
+  }));
+}
+
+/**
+ * The group a group draft's first send starts its thread in, under the group's current name.
+ * Undefined when the draft has no group or the machine it sends to has Thread groups off.
+ */
+export function resolveDraftSendGroup(
+  group: ThreadGroup | undefined,
+  threads: readonly Grouped[],
+  threadGroupsEnabled: boolean,
+): ThreadGroup | undefined {
+  if (!group || !threadGroupsEnabled) return undefined;
+  const copies = threads.flatMap((thread) => (thread.group?.id === group.id ? [thread.group] : []));
+  return copies.find((copy) => copy.icon) ?? copies[0] ?? group;
 }
