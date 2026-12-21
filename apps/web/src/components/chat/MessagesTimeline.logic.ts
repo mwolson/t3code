@@ -31,6 +31,7 @@ import {
 } from "@t3tools/client-runtime/work-log/command-label";
 import { unwrapSoleMarkdownFence } from "@t3tools/shared/markdownClipboard";
 import {
+  commandCustomTitle,
   commandlessCommandLabel,
   workEntryCommandDescription,
   genericCommandStatusLabel,
@@ -181,6 +182,8 @@ export function workEntryDisplayLabel(
     const label = workEntryCommandDescription(entry, resolve);
     if (label) return label;
   }
+  const customCommandTitle = commandCustomTitle(entry);
+  if (customCommandTitle) return customCommandTitle;
   if (entry.command?.trim()) return commandDisplayText(entry.command);
   const commandless = commandlessCommandLabel(
     entry,
@@ -287,6 +290,8 @@ export function liveWorkEntryLabel(
   if (toolPresentation) return toolPresentation.displayName;
   const description = workEntryCommandDescription(entry, resolve);
   if (description) return description;
+  const customCommandTitle = commandCustomTitle(entry);
+  if (customCommandTitle) return customCommandTitle;
   const command = entry.command?.trim();
   if (command) {
     const program = commandProgramName(command, windowsHost);
@@ -783,10 +788,11 @@ function expandedWorkGroupRow(
   groupId: string,
   createdAt: string,
   groupedEntries: WorkLogEntry[],
+  rowId = `${groupId}:details`,
 ): Extract<MessagesTimelineRow, { kind: "work" }> {
   return {
     kind: "work",
-    id: `${groupId}:details`,
+    id: rowId,
     createdAt,
     groupedEntries,
     isExpandedToolGroup: true,
@@ -2186,27 +2192,32 @@ export function deriveMessagesTimelineRows(
       isCommandCompletion(entry.structuredPayload)
     );
 
+  const isGroupableActiveWorkEntry = (
+    entry: TimelineEntry,
+  ): entry is Extract<TimelineEntry, { kind: "work" }> =>
+    entry.kind === "work" &&
+    !isHiddenDeferredTurnAnchor(entry.entry) &&
+    entry.entry.tone !== "error" &&
+    entry.entry.sourceActivityKind !== "runtime.error" &&
+    entry.entry.itemType !== "system_notice" &&
+    !isStandaloneNotification(entry.entry) &&
+    entry.entry.itemType !== "todo_list" &&
+    entry.entry.questionAnswer === undefined &&
+    !isPendingApproval(entry.entry) &&
+    runIdIsActiveResponse(entry.entry.runId) &&
+    entry.entry.sourceActivityKind !== "context-compaction";
+
   const activeToolEntries: Array<Extract<TimelineEntry, { kind: "work" }>> = [];
-  if (
+  const showActiveTools =
     input.isWorking &&
     workingAgents?.expanded !== false &&
-    (unsettledRunId !== null || runlessWorkActive)
-  ) {
+    (unsettledRunId !== null || runlessWorkActive);
+  if (showActiveTools) {
     let tailAttemptId: string | null | undefined;
     for (let index = timelineEntries.length - 1; index >= activeTurnHeaderIndex; index -= 1) {
       const entry = timelineEntries[index]!;
       if (
-        entry.kind !== "work" ||
-        isHiddenDeferredTurnAnchor(entry.entry) ||
-        entry.entry.tone === "error" ||
-        entry.entry.sourceActivityKind === "runtime.error" ||
-        entry.entry.itemType === "system_notice" ||
-        isStandaloneNotification(entry.entry) ||
-        entry.entry.itemType === "todo_list" ||
-        entry.entry.questionAnswer !== undefined ||
-        isPendingApproval(entry.entry) ||
-        !runIdIsActiveResponse(entry.entry.runId) ||
-        entry.entry.sourceActivityKind === "context-compaction" ||
+        !isGroupableActiveWorkEntry(entry) ||
         collapsedEntryIds.has(entry.id) ||
         collapsedSupersededEntryIds.has(entry.id) ||
         foldsByAnchorEntryId.has(entry.id) ||
@@ -2247,29 +2258,95 @@ export function deriveMessagesTimelineRows(
   const latestThoughtEntry = visibleActiveToolEntries.findLast(
     (entry) => entry.entry.itemType === "reasoning" && (entry.entry.detail?.trim() ?? "") !== "",
   );
+  const activeToolEntryIds = new Set(activeToolEntries.map((entry) => entry.id));
+  const trailingRunningCommands: Array<{
+    readonly entry: Extract<TimelineEntry, { kind: "work" }>;
+    readonly containingGroupId: string;
+  }> = [];
+  if (showActiveTools && input.latestRun?.turnEnded !== true) {
+    for (let index = 0; index < timelineEntries.length; index += 1) {
+      const entry = timelineEntries[index]!;
+      if (
+        entry.kind !== "work" ||
+        entry.entry.itemType !== "command_execution" ||
+        !workEntryIsInActiveRun(entry.entry) ||
+        isHiddenDeferredTurnAnchor(entry.entry) ||
+        activeToolEntryIds.has(entry.id) ||
+        collapsedEntryIds.has(entry.id) ||
+        collapsedSupersededEntryIds.has(entry.id) ||
+        foldsByAnchorEntryId.has(entry.id) ||
+        supersededFoldsByAnchorEntryId.has(entry.id)
+      ) {
+        continue;
+      }
+      // Preserve the disclosure group that contained this command before an interim reply split it.
+      const attemptId = entry.attempt?.id ?? null;
+      let groupAnchor = entry;
+      for (let cursor = index - 1; cursor >= activeTurnHeaderIndex; cursor -= 1) {
+        const previous = timelineEntries[cursor]!;
+        if (
+          !isGroupableActiveWorkEntry(previous) ||
+          collapsedEntryIds.has(previous.id) ||
+          collapsedSupersededEntryIds.has(previous.id) ||
+          foldsByAnchorEntryId.has(previous.id) ||
+          supersededFoldsByAnchorEntryId.has(previous.id) ||
+          (previous.attempt?.id ?? null) !== attemptId
+        ) {
+          break;
+        }
+        groupAnchor = previous;
+      }
+      trailingRunningCommands.push({
+        entry,
+        containingGroupId: workGroupId(groupAnchor.id),
+      });
+    }
+  }
+  const trailingRunningCommandEntries = trailingRunningCommands.map((item) => item.entry);
+  const trailingCommandGroupIds = [
+    ...new Set(
+      trailingRunningCommands.flatMap((item) => [
+        item.containingGroupId,
+        workGroupId(item.entry.id),
+      ]),
+    ),
+  ];
   const activeWorkPlacementEntryId = latestVisibleToolEntry?.id;
   const activeWorkRow =
     activeWorkAnchor && latestVisibleToolEntry && !latestToolFailed
       ? (() => {
-          const groupId = workGroupId(activeWorkAnchor.id);
+          const expandedCommandGroupId = trailingCommandGroupIds.find((id) =>
+            input.expandedWorkGroupIds?.has(id),
+          );
+          const groupId = expandedCommandGroupId ?? workGroupId(activeWorkAnchor.id);
+          const mergedEntries = [
+            ...visibleActiveToolEntries.map((entry) => entry.entry),
+            ...trailingRunningCommandEntries.map((entry) => entry.entry),
+          ];
+          const liveEntry =
+            latestRunningToolEntry ??
+            trailingRunningCommandEntries.at(-1) ??
+            latestVisibleToolEntry;
+          const active = latestToolKeepsActivityLive || trailingRunningCommandEntries.length > 0;
           return {
             kind: "work-live" as const,
-            id: latestToolKeepsActivityLive
-              ? LIVE_ACTIVITY_ROW_ID
-              : `work-live:${activeWorkAnchor.id}`,
+            id: active ? LIVE_ACTIVITY_ROW_ID : `work-live:${activeWorkAnchor.id}`,
             createdAt: activeWorkAnchor.createdAt,
-            entry: (latestRunningToolEntry ?? latestVisibleToolEntry).entry,
-            groupedEntries: visibleActiveToolEntries.map((entry) => entry.entry),
+            entry: liveEntry.entry,
+            groupedEntries: mergedEntries,
             groupId,
             expanded: input.expandedWorkGroupIds?.has(groupId) ?? false,
-            active: latestToolKeepsActivityLive,
+            active,
             ...(latestThoughtEntry ? { thought: latestThoughtEntry.entry } : {}),
           };
         })()
       : null;
-  const activeWorkEntryIds = new Set(
-    activeWorkRow !== null || latestToolFailed ? activeToolEntries.map((entry) => entry.id) : [],
-  );
+  const activeWorkEntryIds = new Set([
+    ...(activeWorkRow !== null || latestToolFailed
+      ? activeToolEntries.map((entry) => entry.id)
+      : []),
+    ...trailingRunningCommandEntries.map((entry) => entry.id),
+  ]);
   // A bare `/compact` turn is the compaction itself: one compaction row stands in for its prompt
   // and working indicator, from the moment the turn starts. Likewise an answered "compact before
   // continuing?" question folds into the compaction it asked for.
@@ -2369,17 +2446,26 @@ export function deriveMessagesTimelineRows(
   let lastCompactionRunId: RunId | null = null;
   const hasActiveCompaction =
     activeCompactionEntry !== undefined || (activeRunIsCompaction && !compactionRunFinished);
+  const appendLiveExpandedWorkGroupRow = (
+    groupId: string,
+    createdAt: string,
+    groupedEntries: WorkLogEntry[],
+  ) => {
+    const defaultId = `${groupId}:details`;
+    const rowId = nextRows.some((row) => row.id === defaultId)
+      ? `${groupId}:live-details`
+      : defaultId;
+    nextRows.push(expandedWorkGroupRow(groupId, createdAt, groupedEntries, rowId));
+  };
   const appendActiveWorkRows = () => {
     if (activeWorkRow === null) return;
     nextRows.push(activeWorkRow);
     hasActivityRow ||= activeWorkRow.active;
     if (activeWorkRow.expanded) {
-      nextRows.push(
-        expandedWorkGroupRow(
-          activeWorkRow.groupId,
-          activeWorkRow.createdAt,
-          activeWorkRow.groupedEntries,
-        ),
+      appendLiveExpandedWorkGroupRow(
+        activeWorkRow.groupId,
+        activeWorkRow.createdAt,
+        activeWorkRow.groupedEntries,
       );
     }
     nextRows.push(
@@ -2927,6 +3013,30 @@ export function deriveMessagesTimelineRows(
   const hasWorkingRow = nextRows.some((row) => row.kind === "working");
   if (input.isWorking && !hasWorkingRow && activeTurnHeaderIndex === timelineEntries.length) {
     appendWorkingRow();
+  }
+  if (activeWorkRow === null && trailingRunningCommandEntries.length > 0) {
+    const anchor = trailingRunningCommandEntries[0]!;
+    const latest = trailingRunningCommandEntries.at(-1)!;
+    const expandedCommandGroupId = trailingCommandGroupIds.find((id) =>
+      input.expandedWorkGroupIds?.has(id),
+    );
+    const groupId = expandedCommandGroupId ?? trailingCommandGroupIds[0] ?? workGroupId(anchor.id);
+    const expanded = input.expandedWorkGroupIds?.has(groupId) ?? false;
+    const groupedEntries = trailingRunningCommandEntries.map((entry) => entry.entry);
+    nextRows.push({
+      kind: "work-live",
+      id: latestToolFailed ? `work-live:${anchor.id}` : LIVE_ACTIVITY_ROW_ID,
+      createdAt: anchor.createdAt,
+      entry: latest.entry,
+      groupedEntries,
+      groupId,
+      expanded,
+      active: true,
+    });
+    hasActivityRow = true;
+    if (expanded) {
+      appendLiveExpandedWorkGroupRow(groupId, anchor.createdAt, groupedEntries);
+    }
   }
   if (
     input.isWorking &&
