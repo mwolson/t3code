@@ -22,7 +22,11 @@ public struct LiveActivityAttributes: ActivityAttributes {
 }
 
 enum WidgetAppGroup {
-  static let suiteName = "group.com.t3tools.nitrotrial"
+  static var suiteName: String {
+    (Bundle.main.object(forInfoDictionaryKey: "T3AppGroupId") as? String)?
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+      .nilIfEmpty ?? "group.com.t3tools.nitrotrial"
+  }
 
   static var urlScheme: String {
     (Bundle.main.object(forInfoDictionaryKey: "APP_URL_SCHEME") as? String)?
