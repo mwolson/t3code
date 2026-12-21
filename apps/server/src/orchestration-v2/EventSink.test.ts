@@ -756,10 +756,20 @@ describe("EventSinkV2 batching and isolation", () => {
       const now = yield* DateTime.now;
       const busy = makeThread(ThreadId.make("busy"), now);
       const independent = makeThread(ThreadId.make("independent"), now);
+      const runId = RunId.make("independent-run");
+      const attemptId = RunAttemptId.make("independent-attempt");
       yield* sink.write({
         events: [
           threadCreatedEvent(`created:${busy.id}`, busy),
           threadCreatedEvent(`created:${independent.id}`, independent),
+          runEvent(
+            "independent-run-created",
+            "run.created",
+            makeRun(independent.id, runId, now, {
+              activeAttemptId: attemptId,
+              status: "starting",
+            }),
+          ),
         ],
       });
       const highWater = yield* sink.latestSequence();
@@ -830,12 +840,25 @@ describe("EventSinkV2 batching and isolation", () => {
         ),
       );
 
+      const transactional = yield* sink
+        .writeIfRunCurrent({
+          threadId: independent.id,
+          runId,
+          activeAttemptId: attemptId,
+          expectedStatus: "starting",
+          events: [],
+          eventsInTransaction: Effect.succeed([
+            { ...busyNode, id: EventId.make("busy-transactional") },
+          ]),
+        })
+        .pipe(Effect.forkScoped({ startImmediately: true }));
       yield* TestClock.adjust(0);
       yield* Deferred.succeed(release, undefined);
       yield* Fiber.join(provider);
       yield* Fiber.join(sameThread);
       yield* Fiber.join(otherThread);
       yield* Fiber.join(childOfBusy);
+      assert.isTrue((yield* Fiber.join(transactional)).committed);
 
       const store = yield* EventStore.EventStoreV2;
       const events = yield* store.read({ afterSequence: highWater }).pipe(Stream.runCollect);
@@ -848,6 +871,7 @@ describe("EventSinkV2 batching and isolation", () => {
           "busy-provider-3",
           "busy-command",
           "busy-child",
+          "busy-transactional",
         ],
       );
     }).pipe(Effect.scoped, Effect.provide(Layer.fresh(layerTest))),
@@ -1666,16 +1690,25 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
           scopeId: CheckpointScopeId.make("scope:foundation-current-capture"),
         },
       };
-      assert.isTrue(
-        (yield* eventSink.writeIfRunCurrent({
-          threadId,
-          runId,
-          activeAttemptId: attemptId,
-          expectedStatus: "starting",
-          events: [],
-          effects: [captureEffect],
-        })).committed,
-      );
+      const current = yield* eventSink.writeIfRunCurrent({
+        threadId,
+        runId,
+        activeAttemptId: attemptId,
+        expectedStatus: "starting",
+        events: [],
+        eventsInTransaction: projectionStore
+          .getRun(threadId, runId)
+          .pipe(
+            Effect.map((run) =>
+              run === undefined
+                ? []
+                : [runEvent("event:foundation-stale-provider-start:reread", "run.updated", run)],
+            ),
+          ),
+        effects: [captureEffect],
+      });
+      assert.isTrue(current.committed);
+      assert.lengthOf(current.storedEvents, 1);
       assert.isTrue(Option.isSome(yield* outbox.get(captureEffect.id)));
       yield* outbox.awaitAvailable("housekeeping");
 
@@ -1692,6 +1725,7 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
           activeAttemptId: attemptId,
           expectedStatus: "starting",
           effects: [staleCaptureEffect],
+          eventsInTransaction: Effect.die("a refused write must build no events"),
           events: [
             runEvent("event:foundation-stale-provider-start:running", "run.updated", {
               ...startingRun,
