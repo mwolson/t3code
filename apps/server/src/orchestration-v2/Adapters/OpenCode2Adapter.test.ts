@@ -42,6 +42,7 @@ import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -313,6 +314,11 @@ const dirResp = (data: unknown) => ({ location: { directory: WORK }, data });
 const emptyShells = req("shell.list", "<any>", dirResp([]));
 const shellOut = (output: string, cursor: number, size = cursor, q: unknown = "<any>") =>
   req("shell.output", q, dirResp({ output, cursor, size, truncated: false }));
+const keepOpen = ev(
+  "session.model.selected",
+  { sessionID: SESSION, model: { ...defaultModel, variant: "keep-open" } },
+  "keep-open",
+);
 const shellInfo = (id: string, ov: Record<string, unknown> = {}) => ({
   id,
   command: "sleep 600",
@@ -1006,7 +1012,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         const stopped = stop === "thread" || stop === "poll";
         const shellID = "sh_background";
         const streamShell = shellInfo(shellID, { command: "echo retained" });
-        const gate = makeProviderReplayGate(["shell-exit"]);
+        const gate = makeProviderReplayGate(["shell-exit", "keep-open"]);
         const { harness, thread, session } = yield* openResumed(
           [
             ...promptSeq(),
@@ -1091,7 +1097,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                   ev("shell.exited", { id: shellID, exit: 143, status: "exited" }),
                   reply("shell.remove", null),
                 ]
-              : []),
+              : [keepOpen]),
           ],
           { replayGate: gate, ...(stop === "stream" ? { version: "2.2.1" as const } : {}) },
         );
@@ -1156,6 +1162,14 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         } else if (stop === "thread") yield* turn.interrupt({ requestRuntimeRestart: true });
         else if (stopped) yield* session.stopTask!({ providerThread: pt, taskId: shellID });
         else gate.release("shell-exit");
+        if (!stopped) {
+          yield* harness.awaitEventOf(
+            "turn_item.updated",
+            (e) => e.turnItem.type === "command_execution" && e.turnItem.status !== "running",
+          );
+          yield* TestClock.adjust("30 seconds");
+          gate.release("keep-open");
+        }
         yield* harness.awaitEventOf(
           "provider_thread.updated",
           (e) => !seen.has(e) && e.providerThread.pendingBackgroundTasks?.length === 0,
@@ -1250,7 +1264,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...req("shell.get", { id }, dirResp(info)),
           ...shellOut("retained", 8, 8, { id, cursor: "0" }),
         ];
-        const gate = makeProviderReplayGate(["recovered-exit"]);
+        const gate = makeProviderReplayGate(["recovered-exit", "keep-open"]);
         const { harness, thread, session } = yield* openResumed(
           discovery === "settled"
             ? []
@@ -1264,7 +1278,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                   discovery === "exited" ? 17 : 8,
                   { id, cursor: "8" },
                 ),
-                ...(discovery === "exited" ? [] : req("shell.remove", { id })),
+                ...(discovery === "exited" ? [keepOpen] : req("shell.remove", { id })),
               ],
           {
             version: discovery === "shell" ? "2.2.1" : "2.2.6",
@@ -1311,6 +1325,10 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           "turn_item.updated",
           (e) => e.turnItem.type === "command_execution" && e.turnItem.status !== "running",
         );
+        if (discovery === "exited") {
+          yield* TestClock.adjust("30 seconds");
+          gate.release("keep-open");
+        }
         yield* harness.awaitEventOf(
           "provider_thread.updated",
           (e) => e.sessionScoped === true && e.providerThread.pendingBackgroundTasks?.length === 0,
@@ -1606,25 +1624,256 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  const nestedLaunch = [
+    ...promptSeq(),
+    execStart(),
+    ...subagentStart(SESSION, "call-middle", MIDDLE, "Middle", false),
+    execStart(MIDDLE),
+    ...subagentStart(MIDDLE, "call-deep", DEEP, "Deep", true),
+    returnedRunning("call-deep", DEEP, MIDDLE),
+    execStart(DEEP),
+    execOk(MIDDLE),
+    ev("session.tool.success", {
+      ...toolOf(SESSION, "call-middle"),
+      content: [{ type: "text", text: `<subagent sessionID="${MIDDLE}" state="completed">` }],
+      metadata: { sessionID: MIDDLE, status: "completed", truncated: false },
+      executed: false,
+    }),
+    execOk(),
+  ];
+
+  it.effect("holds the root roster across a nested report and its native continuation", () =>
+    Effect.gen(function* () {
+      const gate = makeProviderReplayGate(["continue"]);
+      const { harness, thread, session } = yield* openResumed(
+        [
+          ...nestedLaunch,
+          execOk(DEEP),
+          subagentReport("msg_deep_report", "DEEP_OK", { child: DEEP, sid: MIDDLE, desc: "Deep" }),
+          ev("session.execution.started", { sessionID: MIDDLE }, "continue"),
+          ev("session.inbox.delivered", { sessionID: MIDDLE, inboxID: "msg_deep_report" }),
+          textEnded("msg_native_continuation", "GRANDCHILD_OK", MIDDLE),
+          execOk(MIDDLE),
+          ev("session.model.selected", {
+            sessionID: SESSION,
+            model: { ...defaultModel, variant: "none" },
+          }),
+        ],
+        { replayGate: gate },
+      );
+      yield* thread.startTurn("hi");
+      assert.isTrue(yield* Effect.promise(() => gate.waitForReached("continue")));
+      const pt = thread.currentProviderThread();
+      assert.isTrue(yield* session.hasPendingBackgroundWorkForThread!(pt));
+      gate.release("continue");
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (e) => e.providerThread.nativeMetadata?.modelSelection?.options?.[0]?.value === "none",
+      );
+      const rosters: string[][] = [];
+      let ended = false;
+      for (const event of harness.events()) {
+        if (
+          event.type === "provider_turn.updated" &&
+          event.providerTurn.nativeTurnRef?.nativeId === `${MIDDLE}:turn:2` &&
+          event.providerTurn.status === "completed"
+        )
+          ended = true;
+        if (!ended && event.type === "provider_thread.updated" && event.providerThread.id === pt.id)
+          rosters.push((event.providerThread.pendingBackgroundTasks ?? []).map((t) => t.taskId));
+      }
+      assert.isTrue(ended);
+      const listed = rosters.findIndex((tasks) => tasks.includes(`${MIDDLE}:call-deep`));
+      assert.isAtLeast(listed, 0);
+      assert.isTrue(rosters.slice(listed).some((tasks) => tasks.includes("call-middle")));
+      assert.isFalse(rosters.slice(listed).some((tasks) => tasks.length === 0));
+      assert.deepEqual(thread.currentProviderThread().pendingBackgroundTasks, []);
+      assert.isFalse(yield* session.hasPendingBackgroundWorkForThread!(pt));
+    }),
+  );
+
+  it.effect.each([
+    "dispatched",
+    "failed",
+    "cleared",
+    "unstarted",
+    "stopped",
+    "cancelled",
+    "expired",
+  ] as const)(
+    "lists a finished background subagent until its wake's continuation is %s",
+    (outcome) =>
+      Effect.gen(function* () {
+        const offered =
+          yield* Deferred.make<ProviderContinuationRequests.ProviderContinuationRequest>();
+        const gate = makeProviderReplayGate(["cancel", "keep-open"]);
+        const end =
+          outcome === "cancelled"
+            ? ev("session.inbox.cancelled", { sessionID: SESSION, inboxID: "msg_report" }, "cancel")
+            : outcome === "expired"
+              ? keepOpen
+              : execStart();
+        const { harness, thread } = yield* openResumed(
+          [
+            ...launchedAndRunning,
+            execOk(),
+            execOk(CHILD),
+            subagentReport("msg_report", "CHILD_OK"),
+            end,
+            ...(outcome === "stopped" ? interruptSeq() : []),
+          ],
+          { replayGate: gate },
+        ).pipe(offerLayer((r) => Deferred.succeed(offered, r).pipe(Effect.asVoid)));
+        const turn = yield* thread.startTurn("hi");
+        yield* harness.awaitEventOf(
+          "subagent.updated",
+          (e) => e.subagent.title === "Sleep" && e.subagent.status === "completed",
+        );
+        const pt = thread.currentProviderThread();
+        const held = () => {
+          const rosters = harness
+            .eventsOf("provider_thread.updated")
+            .filter((e) => e.providerThread.id === pt.id)
+            .map((e) => e.providerThread.pendingBackgroundTasks ?? []);
+          const listed = rosters.findIndex((tasks) =>
+            tasks.some((t) => t.taskId === "call-background"),
+          );
+          assert.isAtLeast(listed, 0);
+          assert.isTrue(
+            rosters
+              .slice(listed)
+              .every((tasks) => tasks.some((t) => t.taskId === "call-background")),
+          );
+        };
+        held();
+        const seen = new Set(harness.events());
+        if (outcome === "cancelled") gate.release("cancel");
+        else if (outcome === "expired") yield* TestClock.adjust("30 seconds");
+        else {
+          const offer = yield* Deferred.await(offered);
+          held();
+          if (outcome === "dispatched" || outcome === "failed") {
+            const result = yield* Effect.exit(
+              offer.dispatchIfCurrent!(
+                outcome === "dispatched" ? Effect.void : Effect.fail("dispatch failed"),
+              ),
+            );
+            assert.equal(Exit.isSuccess(result), outcome === "dispatched");
+          } else if (outcome === "cleared") yield* offer.clearIfCurrent!();
+          else if (outcome === "unstarted") yield* offer.onRunEndedWithoutStarting!();
+          else {
+            yield* turn.interrupt({ requestRuntimeRestart: true });
+            assert.isTrue(Option.isNone(yield* offer.dispatchIfCurrent!(Effect.void)));
+          }
+        }
+        yield* harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) =>
+            !seen.has(e) &&
+            e.providerThread.id === pt.id &&
+            e.providerThread.pendingBackgroundTasks?.length === 0,
+        );
+        if (outcome === "expired") gate.release("keep-open");
+      }),
+  );
+
+  it.effect.each([true, false])(
+    "holds an exited shell across report and wake only when awaited=%s",
+    (awaited) =>
+      Effect.gen(function* () {
+        const shellID = "sh_awaited_wake";
+        const gate = makeProviderReplayGate(["exit", "report", "wake"]);
+        const offered =
+          yield* Deferred.make<ProviderContinuationRequests.ProviderContinuationRequest>();
+        const { harness, thread, session } = yield* openResumed(
+          [
+            ...promptSeq(),
+            execStart(),
+            ...toolOk(
+              "call-shell",
+              "shell",
+              { command: "vp test", background: true },
+              [{ type: "text", text: "Launched" }],
+              { shellID },
+            ),
+            ...shellOut("", 0),
+            execOk(),
+            ev("shell.exited", { id: shellID, exit: 0, status: "exited" }, "exit"),
+            ...shellOut("ok\n", 3),
+            ev(
+              "session.inbox.enqueued",
+              {
+                inboxID: "msg_shell_report",
+                sessionID: SESSION,
+                item: {
+                  type: "synthetic",
+                  payload: {
+                    text: `<shell id="${shellID}" state="completed">ok</shell>`,
+                    description: "vp test",
+                    metadata: { source: "shell", shellID, state: "completed" },
+                  },
+                  delivery: "steer",
+                },
+              },
+              "report",
+            ),
+            ev("session.execution.started", { sessionID: SESSION }, "wake"),
+          ],
+          { replayGate: gate },
+        ).pipe(offerLayer((r) => Deferred.succeed(offered, r).pipe(Effect.asVoid)));
+        yield* thread.turn("hi");
+        const pt = thread.currentProviderThread();
+        if (awaited)
+          yield* session.awaitBackgroundTasks!({ providerThread: pt, taskIds: [shellID], awaited });
+        yield* harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) =>
+            e.providerThread.pendingBackgroundTasks?.some(
+              (t) => t.taskId === shellID && (t.awaited === true) === awaited,
+            ) === true,
+        );
+        const seen = new Set(harness.events());
+        const empty = harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) =>
+            !seen.has(e) &&
+            e.providerThread.id === pt.id &&
+            e.providerThread.pendingBackgroundTasks?.length === 0,
+        );
+        gate.release("exit");
+        yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "command_execution" && e.turnItem.status === "completed",
+        );
+        if (!awaited) yield* empty;
+        gate.release("report");
+        gate.release("wake");
+        const offer = yield* Deferred.await(offered);
+        if (awaited) {
+          for (const e of harness.eventsOf("provider_thread.updated")) {
+            if (!seen.has(e) && e.providerThread.id === pt.id)
+              assert.isTrue(
+                e.providerThread.pendingBackgroundTasks?.some(
+                  (t) => t.taskId === shellID && t.awaited === true,
+                ),
+              );
+          }
+          assert.isTrue(
+            thread
+              .currentProviderThread()
+              .pendingBackgroundTasks?.some((t) => t.taskId === shellID),
+          );
+        }
+        yield* offer.dispatchIfCurrent!(Effect.void);
+        if (awaited) yield* empty;
+      }),
+  );
+
   it.effect("stops a foreground subagent's background subagent after the turn ended", () =>
     Effect.gen(function* () {
       const offered = yield* Deferred.make<void>();
       const { harness, thread, session } = yield* openResumed([
-        ...promptSeq(),
-        execStart(),
-        ...subagentStart(SESSION, "call-middle", MIDDLE, "Middle", false),
-        execStart(MIDDLE),
-        ...subagentStart(MIDDLE, "call-deep", DEEP, "Deep", true),
-        returnedRunning("call-deep", DEEP, MIDDLE),
-        execStart(DEEP),
-        execOk(MIDDLE),
-        ev("session.tool.success", {
-          ...toolOf(SESSION, "call-middle"),
-          content: [{ type: "text", text: `<subagent sessionID="${MIDDLE}" state="completed">` }],
-          metadata: { sessionID: MIDDLE, status: "completed", truncated: false },
-          executed: false,
-        }),
-        execOk(),
+        ...nestedLaunch,
         ...interruptSeq(DEEP),
         execInt(DEEP),
         subagentReport("msg_deep_report", "DEEP_OK", {
