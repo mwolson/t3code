@@ -233,7 +233,6 @@ function PairingForm({
         fullWidth
         tone="primary"
         label={gt`Sign in to ${{ product: "T3 Connect" }}`}
-        disabled={account === "loading"}
         onPress={openAccount}
       />
       <Text className="px-2 text-center text-sm leading-normal text-foreground-muted">
