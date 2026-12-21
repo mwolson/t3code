@@ -54,6 +54,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -1644,6 +1645,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       thread: {
         projectId,
         title: "MCP parent",
+        deletedAt: null,
         createdBy: "user",
         creationSource: "web",
         modelSelection,
@@ -3210,12 +3212,21 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
   );
 
   it.effect.each([
-    { name: "parent instance", parentEnabled: true, model: "gpt-5.4" },
-    { name: "alternate instance", parentEnabled: false, model: "gpt-5.5" },
+    { name: "parent instance", parentEnabled: true, model: "gpt-5.4", crossProject: false },
+    { name: "alternate instance", parentEnabled: false, model: "gpt-5.5", crossProject: false },
+    {
+      name: "other project alternate instance",
+      parentEnabled: false,
+      model: "gpt-5.5",
+      crossProject: true,
+    },
   ])(
     "replays accepted creation on the $name without authorizing new disabled work",
-    ({ parentEnabled, model }) =>
+    ({ parentEnabled, model, crossProject }) =>
       Effect.gen(function* () {
+        const destinationProjectId = crossProject
+          ? ProjectId.make("project:destination")
+          : projectId;
         const altInstanceId = ProviderInstanceId.make("codex-alt");
         const driver = ProviderDriverKind.make("codex");
         const cwd = yield* checkpointWorkspace("mcp-create-retry");
@@ -3231,7 +3242,9 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
               [altInstanceId]: { driver: "codex", enabled: true },
             },
             projectSettingsOverrides: {
-              [projectId]: { providerInstances: { [codexInstanceId]: { enabled: parentEnabled } } },
+              [destinationProjectId]: {
+                providerInstances: { [codexInstanceId]: { enabled: parentEnabled } },
+              },
             },
           },
           providers: [
@@ -3243,6 +3256,15 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           const orchestrator = yield* Orchestrator.OrchestratorV2;
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
           const settings = yield* ServerSettings.ServerSettingsService;
+          if (crossProject) {
+            const projects = yield* ProjectService.ProjectService;
+            yield* projects.create({
+              commandId: CommandId.make("destination:create"),
+              projectId: destinationProjectId,
+              title: "Destination",
+              workspaceRoot: cwd,
+            });
+          }
           yield* orchestrator.dispatch({
             type: "thread.create",
             createdBy: "user",
@@ -3269,9 +3291,35 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             dispatchMode: { type: "start_immediately" },
           });
           const request = {
-            threads: [{ target: { driverKind: driver, model } }],
+            threads: [
+              {
+                target: { driverKind: driver, model },
+                ...(crossProject ? { projectDirectory: cwd } : {}),
+              },
+            ],
             clientRequestId: "create-retry",
           };
+          if (crossProject) {
+            for (const projectDirectory of ["relative", "/unknown-project"]) {
+              const error = yield* service
+                .createThreads(scope, {
+                  threads: [{ projectDirectory }],
+                  clientRequestId: projectDirectory,
+                })
+                .pipe(Effect.flip);
+              assert.equal(error.code, "invalid_request");
+            }
+            const home = yield* service
+              .createThreads(scope, {
+                threads: [{ projectDirectory: "~/", target: request.threads[0]!.target }],
+                clientRequestId: "home-project",
+              })
+              .pipe(Effect.provideService(HostProcess.HomeDirectory, cwd));
+            const createdAtHome = yield* orchestrator.getThreadProjection(
+              home.threads[0]!.threadId,
+            );
+            assert.equal(createdAtHome.thread.projectId, destinationProjectId);
+          }
           const first = yield* service.createThreads(scope, request);
           const child = first.threads[0]!;
           const selection = parentEnabled
@@ -3280,6 +3328,17 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           assert.equal(first.threads.length, 1);
           assert.equal(child.providerInstanceId, selection.instanceId);
           assert.equal(child.model, selection.model);
+          const created = yield* orchestrator.getThreadProjection(child.threadId);
+          assert.equal(created.thread.projectId, destinationProjectId);
+          assert.equal(created.thread.worktreePath, crossProject ? null : cwd);
+          assert.equal(created.thread.lineage.parentThreadId, null);
+          const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+          assert.equal(
+            parent.turnItems.filter(
+              (item) => item.type === "thread_created" && item.targetThreadId === child.threadId,
+            ).length,
+            1,
+          );
           assert.deepEqual(yield* service.createThreads(scope, request), first);
 
           // The creation receipt exists, but this prompt has not been accepted yet.
@@ -3367,7 +3426,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
 
           yield* settings.updateSettings({
             projectSettingsOverrides: {
-              [projectId]: {
+              [destinationProjectId]: {
                 providerInstances: {
                   [codexInstanceId]: { enabled: false },
                   [altInstanceId]: { enabled: false },
