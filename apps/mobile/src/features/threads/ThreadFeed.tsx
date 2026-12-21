@@ -4229,12 +4229,12 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       }
       const target = resolveFileChipTarget(href, props.workspaceRoot, readHomeDirectory());
       return target
-        ? fileChipMenu(
-            target,
-            m,
-            mediaLibraryKind,
-            latestTurnChangingFile(target, diffThreadRef(reply), checkpoints) !== null,
-          )
+        ? fileChipMenu(target, m, {
+            resolveLibraryKind: mediaLibraryKind,
+            canSave: readEnvironmentScope(props.environmentId, AuthFilesystemReadScope),
+            canOpenInDiff:
+              latestTurnChangingFile(target, diffThreadRef(reply), checkpoints) !== null,
+          })
         : undefined;
     },
     onFileContextMenuAction: (href, actionId, reply) => {
@@ -4273,43 +4273,50 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       }
       const target = resolveFileChipTarget(href, props.workspaceRoot, readHomeDirectory());
       if (!target) return;
+      const resolveChipActionTarget = (
+        onResolved: (resolved: {
+          readonly fullPath: string;
+          readonly relativePath: string | undefined;
+          readonly signal: AbortSignal;
+        }) => void,
+      ) => {
+        const presentation = resolveMarkdownLinkPresentation(href);
+        const path =
+          presentation.kind === "file"
+            ? resolveFileLinkPath(props.workspaceRoot, presentation.path, readHomeDirectory())
+            : null;
+        if (presentation.kind !== "file" || path === null) return;
+        markdownLinkRequest.current?.abort();
+        const request = new AbortController();
+        markdownLinkRequest.current = request;
+        void findFileLinkTarget(presentation.path, path, request.signal, reply).then((found) => {
+          if (request.signal.aborted) return;
+          const fullPath =
+            props.workspaceRoot && !isAbsolutePath(found)
+              ? resolveWorkspaceFilePath(props.workspaceRoot, found)
+              : found;
+          const relativePath =
+            resolveWorkspaceRelativeFilePath(props.workspaceRoot, fullPath) ??
+            (!isAbsolutePath(found) ? found : target.relativePath);
+          onResolved({ fullPath, relativePath, signal: request.signal });
+        });
+      };
       switch (actionId) {
         case "copy-full-path":
-        case "copy-relative-path": {
-          const presentation = resolveMarkdownLinkPresentation(href);
-          const path =
-            presentation.kind === "file"
-              ? resolveFileLinkPath(props.workspaceRoot, presentation.path, readHomeDirectory())
-              : null;
-          if (presentation.kind !== "file" || path === null) return;
+        case "copy-relative-path":
           cancelPendingWorkRowCopy();
-          markdownLinkRequest.current?.abort();
-          const request = new AbortController();
-          markdownLinkRequest.current = request;
-          void findFileLinkTarget(presentation.path, path, request.signal, reply).then((found) => {
-            if (request.signal.aborted) return;
-            const fullPath =
-              props.workspaceRoot && !isAbsolutePath(found)
-                ? resolveWorkspaceFilePath(props.workspaceRoot, found)
-                : found;
+          resolveChipActionTarget(({ fullPath, relativePath }) => {
             const clipboardPath = fileChipClipboardPath(
               {
                 ...target,
                 ...(target.fullPath ? { fullPath } : {}),
-                ...(target.relativePath
-                  ? {
-                      relativePath:
-                        resolveWorkspaceRelativeFilePath(props.workspaceRoot, fullPath) ??
-                        target.relativePath,
-                    }
-                  : {}),
+                ...(target.relativePath && relativePath ? { relativePath } : {}),
               },
               actionId,
             );
             if (clipboardPath !== undefined) copyTextWithHaptic(clipboardPath);
           });
           return;
-        }
         case "open-in-diff": {
           const ref = diffThreadRef(reply);
           const found = latestTurnChangingFile(target, ref);
@@ -4328,10 +4335,48 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           onMarkdownLinkPress(href, false, reply);
           return;
         case "save-to-library":
-          shareFileChip(target, "save-to-library");
+          if (readEnvironmentScope(props.environmentId, AuthFilesystemReadScope)) {
+            shareFileChip(target, "save-to-library");
+          }
           return;
         case "save":
-          shareFileChip(target);
+          if (!readEnvironmentScope(props.environmentId, AuthFilesystemReadScope)) return;
+          resolveChipActionTarget(({ fullPath, signal }) => {
+            void executeAtomQuery(
+              appAtomRegistry,
+              projectEnvironment.fileMetadata({
+                environmentId: props.environmentId,
+                input: { path: fullPath },
+              }),
+              { signal, reportFailure: false, reportDefect: false },
+            ).then(
+              (result) => {
+                if (signal.aborted) return;
+                if (result._tag === "Success" && result.value?.kind === "directory") {
+                  navigation.navigate("ThreadFile", {
+                    environmentId: String(props.environmentId),
+                    threadId: String(props.threadId),
+                    path: fileRoutePathSegments(fullPath),
+                  });
+                } else if (result._tag === "Success" && result.value?.kind === "file") {
+                  shareFileChip({ ...target, fullPath });
+                } else {
+                  const detail =
+                    result._tag === "Failure"
+                      ? (errorDisplayMessage(squashAtomCommandFailure(result), m) ?? gt`Try again.`)
+                      : gt`The file could not be loaded. Reconnect and try again.`;
+                  Dialog.alert(gt`Could not share file`, detail);
+                }
+              },
+              (error: unknown) => {
+                if (signal.aborted) return;
+                Dialog.alert(
+                  gt`Could not share file`,
+                  errorDisplayMessage(error, m) ?? gt`Try again.`,
+                );
+              },
+            );
+          });
           return;
       }
     },
