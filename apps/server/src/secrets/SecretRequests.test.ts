@@ -120,6 +120,7 @@ const withService = <A, E>(
     readonly storedValues: Effect.Effect<ReadonlyArray<string>>;
     readonly storedNames: Effect.Effect<ReadonlyArray<string>>;
     readonly dispatched: Array<OrchestrationV2ServerCommand>;
+    readonly attemptedCommandIds: Array<string>;
   }) => Effect.Effect<A, E>,
   options: {
     readonly threadId?: ThreadId;
@@ -130,8 +131,12 @@ const withService = <A, E>(
       readonly optional?: boolean;
     }>;
     readonly directory?: string;
-    readonly runStatus?: "running" | "completed";
+    readonly runStatus?: "running" | "completed" | "rolled_back";
+    readonly closedFirst?: boolean;
+    readonly removeFails?: boolean;
     readonly failedRecords?: number;
+    readonly failReadsAfterDispatch?: boolean;
+    readonly omitStoredEvents?: boolean;
     readonly resolver?: Layer.Layer<SecretResolver.SecretResolver>;
   } = {},
 ) =>
@@ -141,6 +146,7 @@ const withService = <A, E>(
     const secretsDir =
       options.directory ?? (yield* fs.makeTempDirectoryScoped({ prefix: "secret-store-test-" }));
     const dispatched: Array<OrchestrationV2ServerCommand> = [];
+    const attemptedCommandIds: Array<string> = [];
     let failedRecords = options.failedRecords ?? 0;
     const requestThreadId = options.threadId ?? threadId;
 
@@ -175,7 +181,12 @@ const withService = <A, E>(
       Effect.map(ThreadManagementService.ThreadManagementService, (real) =>
         ThreadManagementService.ThreadManagementService.of({
           ...real,
+          getThreadRecords: (id, fields, filter) =>
+            options.failReadsAfterDispatch && dispatched.length > 0
+              ? Effect.fail(new Orchestrator.OrchestratorProjectionError({ threadId: id }))
+              : real.getThreadRecords(id, fields, filter),
           dispatch: (command) => {
+            attemptedCommandIds.push(command.commandId);
             if (command.type === "secret_request.record" && failedRecords > 0) {
               failedRecords -= 1;
               return Effect.fail(
@@ -187,7 +198,17 @@ const withService = <A, E>(
               );
             }
             dispatched.push(command);
-            return real.dispatch(command);
+            if (options.closedFirst && command.type === "secret_request.record") {
+              const { wake: _wake, ...card } = command;
+              return real.dispatch({ ...card, secretStatus: "cancelled" });
+            }
+            return real
+              .dispatch(command)
+              .pipe(
+                Effect.map((result) =>
+                  options.omitStoredEvents ? { ...result, storedEvents: [] } : result,
+                ),
+              );
           },
         }),
       ),
@@ -201,7 +222,23 @@ const withService = <A, E>(
       NodeCrypto.layer,
       NodeServices.layer,
       options.resolver ?? fakeVault().layer,
-      layerSecretStore,
+      options.removeFails
+        ? Layer.effect(
+            ServerSecretStore.ServerSecretStore,
+            Effect.map(ServerSecretStore.ServerSecretStore, (real) =>
+              ServerSecretStore.ServerSecretStore.of({
+                ...real,
+                remove: (resource) =>
+                  Effect.fail(
+                    new ServerSecretStore.SecretStoreRemoveError({
+                      resource,
+                      cause: new Error("remove failed"),
+                    }),
+                  ),
+              }),
+            ),
+          ).pipe(Layer.provide(layerSecretStore))
+        : layerSecretStore,
       layerCore,
       layerProjection,
       layerThreads,
@@ -210,7 +247,8 @@ const withService = <A, E>(
 
     return yield* Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const runStatus = options.runStatus ?? "running";
+      const runStatus =
+        options.runStatus === "rolled_back" ? "completed" : (options.runStatus ?? "running");
       yield* projections.apply({
         id: EventId.make("seed:thread"),
         type: "thread.created",
@@ -300,7 +338,7 @@ const withService = <A, E>(
           userMessageId: MessageId.make("message-1"),
           rootNodeId,
           activeAttemptId: attemptId,
-          status: runStatus,
+          status: options.runStatus ?? runStatus,
           requestedAt: now,
           startedAt: now,
           completedAt: runStatus === "completed" ? now : null,
@@ -408,7 +446,7 @@ const withService = <A, E>(
         Effect.map((entries) => entries.map(([name]) => name)),
         Effect.orDie,
       );
-      return yield* body({ service, storedValues, storedNames, dispatched });
+      return yield* body({ service, storedValues, storedNames, dispatched, attemptedCommandIds });
     }).pipe(Effect.provide(layerAll));
   }).pipe(Effect.provide(NodeServices.layer));
 
@@ -625,19 +663,53 @@ it.effect("works in threads with long ids, such as a delegated subagent's", () =
   );
 });
 
-it.effect("refuses an answer once the agent that asked has stopped", () =>
-  withService(
-    ({ service, storedValues, dispatched }) =>
-      Effect.gen(function* () {
-        const late = yield* service
-          .answer({ threadId, turnItemId, answer: { type: "save", secret: "ghp_secret" } })
-          .pipe(Effect.flip);
-        assert.include(late.message, "has stopped");
-        assert.deepEqual(yield* storedValues, []);
-        assert.equal(dispatched.length, 0);
-      }),
-    { runStatus: "completed" },
-  ),
+it.effect("accepts an answer after the asking run completed and rejects rolled_back runs", () =>
+  Effect.gen(function* () {
+    yield* withService(
+      ({ service, dispatched }) =>
+        Effect.gen(function* () {
+          yield* service.answer({
+            threadId,
+            turnItemId,
+            answer: { type: "save", secret: "ghp_secret" },
+          });
+          assert.equal(dispatched.length, 1);
+          const record = dispatched[0] as {
+            readonly secretStatus?: string;
+            readonly wake?: {
+              readonly text: string;
+              readonly secretRequestTurnItemId?: string;
+              readonly notification: { readonly summary: string };
+            };
+          };
+          assert.equal(record.secretStatus, "saved");
+          assert.isDefined(record.wake);
+          assert.equal(record.wake?.text, 'The user saved "GitHub token".');
+          assert.equal(record.wake?.secretRequestTurnItemId, turnItemId);
+          assert.notInclude(record.wake?.text ?? "", "secret-ref:");
+          assert.notInclude(record.wake?.text ?? "", "ghp_secret");
+          assert.equal(record.wake?.notification.summary, "Saved GitHub token");
+          const ref = Option.getOrThrow(yield* service.savedRef({ threadId, turnItemId }));
+          const note = Option.getOrThrow(yield* service.wakeDeliveryNote({ threadId, turnItemId }));
+          assert.include(note, ref);
+          assert.equal(yield* service.consume({ ref, projectId }), "ghp_secret");
+        }),
+      { runStatus: "completed" },
+    );
+
+    yield* withService(
+      ({ service, storedValues, dispatched }) =>
+        Effect.gen(function* () {
+          const rolledBack = yield* service
+            .answer({ threadId, turnItemId, answer: { type: "save", secret: "ghp_secret" } })
+            .pipe(Effect.flip);
+          assert.equal(rolledBack.reason, "not_found");
+          assert.deepEqual(yield* storedValues, []);
+          assert.equal(dispatched.length, 0);
+        }),
+      { runStatus: "rolled_back" },
+    );
+  }),
 );
 
 const SECRET_FILE_TTL_MS = 24 * 60 * 60 * 1000;
@@ -741,6 +813,79 @@ it.effect("a fields request keeps each value apart and delivers one file per fie
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
+it.effect("a failed file write leaves the card pending, so the user can retry", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "secret-files-test-" });
+    yield* withService(
+      ({ service, dispatched }) =>
+        Effect.gen(function* () {
+          // A file at `files` blocks creating the secret files directory.
+          const filesRoot = path.join(directory, "files");
+          yield* fs.writeFileString(filesRoot, "block");
+          const failed = yield* service
+            .answer({ threadId, turnItemId, answer: { type: "save", secret: "cf_token" } })
+            .pipe(Effect.flip);
+          assert.equal(failed.reason, "store_failed");
+          assert.equal(dispatched.length, 0);
+
+          yield* fs.remove(filesRoot);
+          yield* service.answer({
+            threadId,
+            turnItemId,
+            answer: { type: "save", secret: "cf_token" },
+          });
+          assert.equal(dispatched.length, 1);
+          const file = singleFile(yield* service.saveToFile({ threadId, turnItemId }));
+          assert.equal(yield* fs.readFileString(file), "cf_token");
+          const record = dispatched[0] as {
+            readonly wake?: { readonly text: string; readonly secretRequestTurnItemId?: string };
+          };
+          assert.equal(record.wake?.text, 'The user saved "GitHub token".');
+          assert.equal(record.wake?.secretRequestTurnItemId, turnItemId);
+          assert.notInclude(record.wake?.text ?? "", file);
+          assert.notInclude(record.wake?.text ?? "", "cf_token");
+          const note = Option.getOrThrow(yield* service.wakeDeliveryNote({ threadId, turnItemId }));
+          assert.include(note, file);
+          assert.notInclude(note, "cf_token");
+        }),
+      { delivery: "file", directory },
+    );
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("a file request with a legacy stored copy is not delivered while removal fails", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "secret-files-test-" });
+    yield* withService(
+      ({ service }) =>
+        Effect.gen(function* () {
+          yield* service.answer({
+            threadId,
+            turnItemId,
+            answer: { type: "save", secret: "cf_token" },
+          });
+          // Simulate a pre-upgrade stored copy left behind in ServerSecretStore.
+          const file = singleFile(yield* service.saveToFile({ threadId, turnItemId }));
+          yield* fs.writeFile(
+            path.join(directory, `secret-request-${path.basename(file)}.bin`),
+            new TextEncoder().encode(
+              JSON.stringify({ projectId, value: "cf_token", savedAt: 1_700_000_000_000 }),
+            ),
+          );
+          const first = yield* service.saveToFile({ threadId, turnItemId }).pipe(Effect.flip);
+          assert.equal(first.reason, "consume_failed");
+          const retried = yield* service.saveToFile({ threadId, turnItemId }).pipe(Effect.flip);
+          assert.equal(retried.reason, "consume_failed");
+        }),
+      { delivery: "file", directory, removeFails: true },
+    );
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
 it.effect("a secret the card promised to keep from the agent is never written to a file", () =>
   withService(({ service, storedValues }) =>
     Effect.gen(function* () {
@@ -839,4 +984,128 @@ it.effect("a pasted secret goes straight to an owner-only file, with no card", (
     yield* withService(() => Effect.void, { directory });
     assert.isFalse(yield* fs.exists(file));
   }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("wake text keeps handles out of history while wakeDeliveryNote resolves them", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "secret-wake-note-test-" });
+    yield* withService(({ service, dispatched }) =>
+      Effect.gen(function* () {
+        yield* service.answer({
+          threadId,
+          turnItemId,
+          answer: { type: "save", secret: "ghp_secret" },
+        });
+        const command = dispatched[0] as {
+          readonly wake?: { readonly text: string; readonly secretRequestTurnItemId?: string };
+        };
+        assert.equal(command.wake?.text, 'The user saved "GitHub token".');
+        assert.equal(command.wake?.secretRequestTurnItemId, turnItemId);
+        assert.notInclude(command.wake?.text ?? "", "secret-ref:");
+
+        const ref = Option.getOrThrow(yield* service.savedRef({ threadId, turnItemId }));
+        const note = Option.getOrThrow(yield* service.wakeDeliveryNote({ threadId, turnItemId }));
+        assert.include(note, ref);
+        assert.notInclude(note, "ghp_secret");
+      }),
+    );
+
+    yield* withService(
+      ({ service, dispatched }) =>
+        Effect.gen(function* () {
+          yield* service.answer({
+            threadId,
+            turnItemId,
+            answer: { type: "save", secret: "file_secret" },
+          });
+          const command = dispatched[0] as {
+            readonly wake?: { readonly text: string; readonly secretRequestTurnItemId?: string };
+          };
+          assert.equal(command.wake?.text, 'The user saved "GitHub token".');
+          assert.notInclude(command.wake?.text ?? "", directory);
+          const note = Option.getOrThrow(yield* service.wakeDeliveryNote({ threadId, turnItemId }));
+          assert.include(note, directory);
+          assert.notInclude(note, "file_secret");
+        }),
+      { delivery: "file", directory },
+    );
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("retries use a fresh commandId and replace stale uncommitted values", () =>
+  withService(
+    ({ service, dispatched, attemptedCommandIds }) =>
+      Effect.gen(function* () {
+        const first = yield* service
+          .answer({
+            threadId,
+            turnItemId,
+            answer: { type: "save", secret: "old_secret" },
+          })
+          .pipe(Effect.flip);
+        assert.equal(first.reason, "record_failed");
+
+        yield* service.answer({
+          threadId,
+          turnItemId,
+          answer: { type: "save", secret: "new_secret" },
+        });
+        assert.equal(dispatched.length, 1);
+        assert.equal(attemptedCommandIds.length, 2);
+        assert.notEqual(attemptedCommandIds[0], attemptedCommandIds[1]);
+        const ref = Option.getOrThrow(yield* service.savedRef({ threadId, turnItemId }));
+        assert.equal(yield* service.consume({ ref, projectId }), "new_secret");
+      }),
+    { failedRecords: 1 },
+  ),
+);
+
+it.effect("a decline that loses to the card closing reports agent_stopped", () =>
+  withService(
+    ({ service }) =>
+      Effect.gen(function* () {
+        const error = yield* service
+          .answer({ threadId, turnItemId, answer: { type: "decline" } })
+          .pipe(Effect.flip);
+        assert.equal(error.reason, "agent_stopped");
+      }),
+    { closedFirst: true },
+  ),
+);
+
+it.effect("a post-commit read failure never deletes an already-committed saved secret", () =>
+  Effect.gen(function* () {
+    // With storedEvents present, answer succeeds without needing a post-commit read.
+    yield* withService(
+      ({ service }) =>
+        Effect.gen(function* () {
+          yield* service.answer({
+            threadId,
+            turnItemId,
+            answer: { type: "save", secret: "ghp_committed" },
+          });
+          const ref = Option.getOrThrow(yield* service.savedRef({ threadId, turnItemId }));
+          assert.equal(yield* service.consume({ ref, projectId }), "ghp_committed");
+        }),
+      { failReadsAfterDispatch: true },
+    );
+    // Even if storedEvents are absent and the fallback read fails, the stored secret stays intact.
+    yield* withService(
+      ({ service }) =>
+        Effect.gen(function* () {
+          const error = yield* service
+            .answer({
+              threadId,
+              turnItemId,
+              answer: { type: "save", secret: "ghp_fallback" },
+            })
+            .pipe(Effect.flip);
+          assert.equal(error.reason, "record_failed");
+          const ref = Option.getOrThrow(yield* service.savedRef({ threadId, turnItemId }));
+          assert.equal(yield* service.consume({ ref, projectId }), "ghp_fallback");
+        }),
+      { failReadsAfterDispatch: true, omitStoredEvents: true },
+    );
+  }),
 );
