@@ -5,16 +5,18 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { resolveDraftSendGroup } from "@t3tools/client-runtime/state/thread-groups";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
   AuthFilesystemReadScope,
   type OrchestrationMessageContext,
   resolveEnvironmentMachineKind,
+  type ThreadGroup,
 } from "@t3tools/contracts";
 import { truncate } from "@t3tools/shared/String";
 import { Atom } from "effect/reactivity";
 import { msg, part, select } from "gt-i18n";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
@@ -47,7 +49,11 @@ import { projectCloneAtom } from "../../state/projectClones.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
-import { type ComposerSettings, composerSettingsAtom } from "../../state/threads.ts";
+import {
+  type ComposerSettings,
+  composerSettingsAtom,
+  steadyNavigationThreadShellsAtom,
+} from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
@@ -56,6 +62,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, dismissKeyboard } from "../../ui/uikit.ts";
+import { ThreadGroupIcon } from "../home/ThreadGroupEditSheet.tsx";
 import { ENVIRONMENT_MACHINE_SYMBOLS } from "../home/ThreadListRow.tsx";
 import { changeRequestTermKind } from "../pull-requests/pullRequestPresentation.ts";
 import { Composer } from "../thread/Composer.tsx";
@@ -71,6 +78,7 @@ const HEADING_PROJECT_SLOT = "\uE000";
 // The hero sits a third of the way down the space above the composer, like apps/mobile; measured
 // against it, the composer's own top margin adds a little to the third.
 const HERO_RISE = 0.37;
+const NO_DRAFT_GROUP_ATOM = Atom.make<ThreadGroup | undefined>(undefined).pipe(Atom.keepAlive);
 
 /** apps/mobile's ComposerInlineControl: a quiet icon-and-label control above the draft. */
 function InlineControl(props: {
@@ -179,6 +187,20 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const { branchesResult, branchList, isGitRepo, currentBranch, workspaceMode, baseBranch } =
     context;
   const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
+  const resolvedDraftGroup = useAtomValue(
+    useMemo(
+      () =>
+        draft.group === undefined
+          ? NO_DRAFT_GROUP_ATOM
+          : Atom.map(steadyNavigationThreadShellsAtom, (threads) =>
+              resolveDraftSendGroup(draft.group, threads, true),
+            ),
+      [draft.group],
+    ),
+  );
+  // A machine with Thread groups off starts the thread ungrouped, so the draft names no group.
+  const displayGroup =
+    context.config?.settings.threadGroupsEnabled === true ? resolvedDraftGroup : undefined;
   const clone = useAtomValue(projectCloneAtom(environmentId, project?.id ?? null));
   const cloning = clone !== null && clone !== "pending" && clone.phase !== "done";
   const environmentReady = environmentId !== null && readEnvironmentReady(environmentId);
@@ -442,6 +464,37 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     </Pressable>
   );
 
+  const groupBanner =
+    displayGroup === undefined ? null : (
+      <View
+        layout={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 6,
+          paddingLeft: editing ? 8 : 12,
+          paddingRight: editing ? 8 : 12,
+          ...(editing ? { paddingBottom: 4 } : {}),
+          maxWidth: "100%",
+        }}
+      >
+        {displayGroup.icon ? (
+          <ThreadGroupIcon icon={displayGroup.icon} size={14} />
+        ) : (
+          <Icon name="list.bullet.indent" size={14} color={theme.iconMuted} />
+        )}
+        <Text
+          fontSize={14}
+          color={theme.muted}
+          numberOfLines={1}
+          iosRenderer="label"
+          ellipsizeMode="tail"
+          layout={{ flexShrink: 1 }}
+        >
+          {m(msg`In group ${{ name: displayGroup.name }}`)}
+        </Text>
+      </View>
+    );
+
   const contextControls = (
     <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
       <InlineControl icon="folder" label={contextProjectLabel} onPress={chooseProject} chevron />
@@ -503,6 +556,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       // The composer stacks this 6pt above the bar; apps/mobile leaves 4.
       <View layout={{ paddingLeft: 7, paddingRight: 7, marginBottom: -2 }}>
         {editing ? contextControls : null}
+        {editing ? groupBanner : null}
         {isScratchDraft ? null : workspaceControls}
       </View>
     );
@@ -603,6 +657,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
               />
               {environmentControl}
             </View>
+            {groupBanner}
           </View>
         ) : (
           <View layout={{ alignItems: "center", gap: 24 }}>
@@ -619,7 +674,10 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
                 <Text {...headingText}>{headingAfter}</Text>
               </View>
             </View>
-            {environmentControl}
+            <View layout={{ alignItems: "center", gap: 4 }}>
+              {environmentControl}
+              {groupBanner}
+            </View>
           </View>
         )}
         <View layout={{ flexGrow: 2 }} />

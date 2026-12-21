@@ -20,6 +20,7 @@ import {
   ProjectId,
   ProviderInteractionMode,
   RuntimeMode,
+  ThreadGroup,
   ThreadId,
 } from "@t3tools/contracts";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
@@ -81,6 +82,8 @@ const QueuedNewChat = Schema.Struct({
   repositories: Schema.optional(Schema.Array(Schema.String)),
   /** A pull request whose worktree the thread runs in, checked out at its head first. */
   pullRequestReference: Schema.optional(Schema.String),
+  /** The group the new thread starts in, when started via "New thread in group". */
+  group: Schema.optional(ThreadGroup),
   /** Context chips the first message carries, such as the pull request it is about. */
   context: Schema.optional(OrchestrationMessageContext),
   createdAt: Schema.String,
@@ -187,6 +190,7 @@ export function withLaunchingThreads(
               branch: chat.branch,
               workspaceMode: chat.workspaceMode,
               worktreePath: null,
+              ...(chat.group === undefined ? {} : { group: chat.group }),
             },
           },
           chat.title,
@@ -394,6 +398,7 @@ async function deliver(chat: QueuedNewChat) {
               interactionMode: chat.interactionMode,
               branch: workspace.branch,
               worktreePath: workspace.worktreePath,
+              ...(chat.group === undefined ? {} : { group: chat.group }),
               createdAt: chat.createdAt,
             },
             ...(isWorktree

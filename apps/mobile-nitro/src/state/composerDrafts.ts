@@ -8,6 +8,7 @@ import {
   ProjectId,
   type RunId,
   RuntimeMode,
+  ThreadGroup,
   ThreadId,
 } from "@t3tools/contracts";
 import {
@@ -40,6 +41,7 @@ const NewChat = Schema.Struct({
   startFromOrigin: Schema.NullOr(Schema.Boolean),
   repositories: Schema.NullOr(Schema.Array(Schema.String)),
   pullRequestReference: Schema.optionalKey(Schema.String),
+  group: Schema.optionalKey(ThreadGroup),
 });
 
 // What a new chat's composer holds only in memory: its model and permission picks and its files,

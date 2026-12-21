@@ -682,6 +682,7 @@
   ],
   "1f2a2df3d9d79339": [["section"], " (", ["count"], ")"],
   "d5b0e09ba936e07b": "Working",
+  "06d824749013e56a": "New thread in group",
   "7a5fe3b80532692e": "Snooze group",
   "9d9449dceadb1b2c": [
     [
@@ -14525,5 +14526,6 @@
   "8e371011c030c973": ["+", ["percent"], "% in ", ["duration"]],
   "69b9a667f6add019": ["Reference in ", ["source"]],
   "e6c146f0658a3f90": "Waiting on",
-  "66f15c9cdaf8ad9f": "This file cannot be previewed here. Save or share it to open it in another app."
+  "66f15c9cdaf8ad9f": "This file cannot be previewed here. Save or share it to open it in another app.",
+  "3054a3b9fe618eeb": ["In group ", ["name"]]
 }

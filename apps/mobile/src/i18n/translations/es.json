@@ -691,6 +691,7 @@
   ],
   "1f2a2df3d9d79339": [["section"], " (", ["count"], ")"],
   "d5b0e09ba936e07b": "En curso",
+  "06d824749013e56a": "Nuevo hilo en el grupo",
   "7a5fe3b80532692e": "Posponer grupo",
   "9d9449dceadb1b2c": [
     [
@@ -14772,5 +14773,6 @@
   "8e371011c030c973": ["+", ["percent"], " % en ", ["duration"]],
   "69b9a667f6add019": ["Referencia en ", ["source"]],
   "e6c146f0658a3f90": "Esperando a",
-  "66f15c9cdaf8ad9f": "Este archivo no se puede previsualizar aquí. Guárdalo o compártelo para abrirlo en otra aplicación."
+  "66f15c9cdaf8ad9f": "Este archivo no se puede previsualizar aquí. Guárdalo o compártelo para abrirlo en otra aplicación.",
+  "3054a3b9fe618eeb": ["En el grupo ", ["name"]]
 }

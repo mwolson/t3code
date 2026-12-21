@@ -763,6 +763,7 @@
   ],
   "1f2a2df3d9d79339": [["section"], " (", ["count"], ")"],
   "d5b0e09ba936e07b": "Działające",
+  "06d824749013e56a": "Nowy wątek w grupie",
   "7a5fe3b80532692e": "Odłóż grupę",
   "9d9449dceadb1b2c": [
     [
@@ -15888,5 +15889,6 @@
   "8e371011c030c973": ["+", ["percent"], "% za ", ["duration"]],
   "69b9a667f6add019": ["Odwołanie w ", ["source"]],
   "e6c146f0658a3f90": "Czeka na",
-  "66f15c9cdaf8ad9f": "Tego pliku nie można tutaj podejrzeć. Zapisz go lub udostępnij, aby otworzyć w innej aplikacji."
+  "66f15c9cdaf8ad9f": "Tego pliku nie można tutaj podejrzeć. Zapisz go lub udostępnij, aby otworzyć w innej aplikacji.",
+  "3054a3b9fe618eeb": ["W grupie ", ["name"]]
 }
