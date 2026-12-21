@@ -212,6 +212,7 @@ export function findCachedPullRequestSummary(
       if (thread.projectId !== target.projectId || thread.pullRequests === undefined) continue;
       const link = thread.pullRequests.find(
         (candidate) =>
+          candidate.source !== "stack-dismissed" &&
           candidate.number === target.number &&
           candidate.repository === target.repository &&
           (host === undefined || candidate.host.toLowerCase() === host),
