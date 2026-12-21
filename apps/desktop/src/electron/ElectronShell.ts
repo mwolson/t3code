@@ -34,6 +34,8 @@ const isAppLaunchUrl = (url: URL) =>
 
 // Zed embeds [user@]host in the path; reject passwords and ports there.
 const ZED_SSH_PATHNAME = /^\/(?:[^/@:]+@)?[^/@:]+\/.*$/;
+// TRAMP URLs also forbid multi-hop pipes in the [user@]host segment.
+const TRAMP_SSH_PATHNAME = /^\/(?:[^/@:|]+@)?[^/@:|]+\/.*$/;
 
 const isRemoteEditorUrl = (url: URL) =>
   REMOTE_EDITOR_PROTOCOLS.has(url.protocol) &&
@@ -41,13 +43,15 @@ const isRemoteEditorUrl = (url: URL) =>
   url.password.length === 0 &&
   (url.protocol === "zed:"
     ? url.host === "ssh" && ZED_SSH_PATHNAME.test(url.pathname)
-    : url.protocol === "jetbrains:"
-      ? url.host === "gateway" &&
-        url.pathname === "/ssh/environment" &&
-        (url.searchParams.get("h") ?? "").length > 0
-      : url.host === "vscode-remote" &&
-        url.pathname.startsWith("/ssh-remote+") &&
-        url.pathname.length > "/ssh-remote+".length);
+    : url.protocol === "tramp:"
+      ? url.host === "sshx" && TRAMP_SSH_PATHNAME.test(url.pathname)
+      : url.protocol === "jetbrains:"
+        ? url.host === "gateway" &&
+          url.pathname === "/ssh/environment" &&
+          (url.searchParams.get("h") ?? "").length > 0
+        : url.host === "vscode-remote" &&
+          url.pathname.startsWith("/ssh-remote+") &&
+          url.pathname.length > "/ssh-remote+".length);
 
 export function parseSafeExternalUrl(rawUrl: unknown): Option.Option<string> {
   if (typeof rawUrl !== "string") {

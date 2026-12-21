@@ -140,6 +140,19 @@ export const JiraIcon: Icon = (props) => (
   </svg>
 );
 
+export const EmacsIcon: Icon = (props) => (
+  <svg viewBox="0 0 24 24" fill="none" {...props}>
+    <circle cx="12" cy="12" r="10.5" fill="#7F5AB6" />
+    <path
+      d="M7.5 16.75c3.4 0 6.5-.35 8.85-.85M15.8 7.65c-2.6-.35-5.65-.15-7.45.85-.75.4-.65 1.15.25 1.45 1.65.55 4.45.7 5.7 1.35.9.45.85 1.3-.3 1.75-1.75.7-4.7 1.1-6.5 2.05"
+      stroke="#FFFFFF"
+      strokeWidth="2.1"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
+
 export const CursorIcon: Icon = ({ className, ...props }) => (
   <svg
     {...props}
