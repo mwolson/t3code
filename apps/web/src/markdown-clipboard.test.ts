@@ -6,6 +6,7 @@ import {
   serializeTableElementToCsv,
   serializeTableElementToHtml,
   serializeTableElementToMarkdown,
+  unwrapSoleMarkdownFence,
 } from "@t3tools/shared/markdownClipboard";
 import type { Element as HastElement, ElementContent, Root } from "hast";
 
@@ -781,5 +782,19 @@ describe("copying a table as CSV", () => {
     );
     expect(text).toBe(`\`\`\`\`\n${aligned}\n\`\`\`\``);
     expect(html).toBe(`<meta charset="utf-8"><pre>${aligned}</pre>`);
+  });
+});
+
+describe("unwrapSoleMarkdownFence", () => {
+  it("unwraps only a message that is one complete code block", () => {
+    expect(unwrapSoleMarkdownFence("```sh\ngh workflow run Deploy\n```")).toBe(
+      "gh workflow run Deploy",
+    );
+    for (const source of [
+      "Run this:\n\n```\ngh workflow run Deploy\n```",
+      "```js\na()\n```\n\n```js\nb()\n```",
+    ]) {
+      expect(unwrapSoleMarkdownFence(source)).toBe(source);
+    }
   });
 });

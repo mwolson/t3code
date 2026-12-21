@@ -86,7 +86,10 @@ import {
   encodeComposerContextClipboardHtml,
   encodeComposerContextFragment,
 } from "@t3tools/shared/composerContextClipboard";
-import { chatMarkdownClipboardPayload } from "@t3tools/shared/markdownClipboard";
+import {
+  chatMarkdownClipboardPayload,
+  unwrapSoleMarkdownFence,
+} from "@t3tools/shared/markdownClipboard";
 import type { ChatMarkdownContextReference } from "../ChatMarkdown";
 import { cn } from "~/lib/utils";
 import { markdownProseDirection, textDirection } from "~/textDirection";
@@ -1101,7 +1104,7 @@ function UserTimelineRow({
         )}
         {copyText && (
           <MessageCopyButton
-            text={contextClipboardFragment ? copyText : plainText}
+            text={contextClipboardFragment ? copyText : unwrapSoleMarkdownFence(plainText)}
             {...(contextClipboardFragment
               ? {
                   extraFlavors: {
