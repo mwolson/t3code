@@ -1,10 +1,14 @@
-import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { mSource, type M } from "gt-i18n";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { editedThreadGroup, groupDraft, threadGroupEdits } from "../threadGroupEditor.ts";
 import { previewThreads } from "../threadRowPreviewThreads.ts";
-import { threadGroupEditTargets } from "./threadGroups.ts";
+import {
+  resolveDraftSendGroup,
+  threadGroupDestinations,
+  threadGroupEditTargets,
+} from "./threadGroups.ts";
 // Import through the same entry as the apps so threadList.ts initializes before threadListLayout.ts.
 import {
   buildThreadListItems,
@@ -345,4 +349,59 @@ describe("buildThreadListRowItems time labels", () => {
     expect(labels([row(thread)], ((message) => `x${mSource(message)}`) as M)).toEqual(["x6m"]);
     expect(labels([row({ ...thread, hasPendingApprovals: true })])).toEqual([""]);
   });
+});
+
+it("lists distinct new-thread destinations in member order and resolves draft group renames", () => {
+  const envA = EnvironmentId.make("env-a");
+  const envB = EnvironmentId.make("env-b");
+  const proj1 = ProjectId.make("proj-1");
+  const proj2 = ProjectId.make("proj-2");
+  const members = [
+    { environmentId: envA, projectId: proj1 },
+    { environmentId: envA, projectId: proj1 },
+    { environmentId: envB, projectId: proj2 },
+  ];
+
+  expect(
+    threadGroupDestinations({
+      members,
+      projectLabel: ({ environmentId, projectId }) =>
+        environmentId === envB ? null : `Project ${projectId}`,
+      environmentLabel: (environmentId) => `Host ${environmentId}`,
+    }),
+  ).toEqual([
+    {
+      projectRef: { environmentId: envA, projectId: proj1 },
+      projectLabel: "Project proj-1",
+      environmentLabel: null,
+    },
+  ]);
+
+  expect(
+    threadGroupDestinations({
+      members,
+      projectLabel: ({ projectId }) => `Project ${projectId}`,
+      environmentLabel: (environmentId) => `Host ${environmentId}`,
+    }),
+  ).toEqual([
+    {
+      projectRef: { environmentId: envA, projectId: proj1 },
+      projectLabel: "Project proj-1",
+      environmentLabel: "Host env-a",
+    },
+    {
+      projectRef: { environmentId: envB, projectId: proj2 },
+      projectLabel: "Project proj-2",
+      environmentLabel: "Host env-b",
+    },
+  ]);
+
+  const draftGroup = { id: "group-a", name: "Old" };
+  expect(
+    resolveDraftSendGroup(draftGroup, [{ group: { id: "group-a", name: "New" } }], true),
+  ).toEqual({
+    id: "group-a",
+    name: "New",
+  });
+  expect(resolveDraftSendGroup(draftGroup, [], false)).toBeUndefined();
 });

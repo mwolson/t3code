@@ -698,6 +698,7 @@
   ],
   "1f2a2df3d9d79339": [["section"], " (", ["count"], ")"],
   "d5b0e09ba936e07b": "En cours",
+  "06d824749013e56a": "Nouveau fil dans le groupe",
   "7a5fe3b80532692e": "Mettre le groupe en veille",
   "9d9449dceadb1b2c": [
     [
@@ -14817,5 +14818,6 @@
   "8e371011c030c973": ["+", ["percent"], " % dans ", ["duration"]],
   "69b9a667f6add019": ["Référence dans ", ["source"]],
   "e6c146f0658a3f90": "En attente de",
-  "66f15c9cdaf8ad9f": "Ce fichier ne peut pas être prévisualisé ici. Enregistrez-le ou partagez-le pour l'ouvrir dans une autre application."
+  "66f15c9cdaf8ad9f": "Ce fichier ne peut pas être prévisualisé ici. Enregistrez-le ou partagez-le pour l'ouvrir dans une autre application.",
+  "3054a3b9fe618eeb": ["Dans le groupe ", ["name"]]
 }

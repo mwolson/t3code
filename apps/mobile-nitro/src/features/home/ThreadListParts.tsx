@@ -7,7 +7,10 @@ import {
   type ProjectFolderDot,
   type ThreadListGroupHeading,
 } from "@t3tools/client-runtime/state/thread-list";
-import { threadGroupPinnable } from "@t3tools/client-runtime/state/thread-groups";
+import {
+  type ThreadGroupDestination,
+  threadGroupPinnable,
+} from "@t3tools/client-runtime/state/thread-groups";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { flattenThemeColor, themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { msg, plural, part } from "gt-i18n";
@@ -29,7 +32,13 @@ import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme, type Theme } from "../../ui/theme.ts";
 import { alert } from "../../ui/uikit.ts";
 import { ThreadGroupIcon, ThreadGroupTint } from "./ThreadGroupEditSheet.tsx";
-import { runThreadGroupHeadingAction, ungroupThreadGroup } from "./threadGroupActions.ts";
+import {
+  resolveThreadGroupDestinations,
+  runThreadGroupHeadingAction,
+  startNewThreadInGroup,
+  startNewThreadInGroupDestination,
+  ungroupThreadGroup,
+} from "./threadGroupActions.ts";
 import { chooseCustomSnooze } from "./threadListActions.ts";
 
 const SHELF_LABELS = {
@@ -93,6 +102,8 @@ const FOLDER_DOT_COLOR: Record<ProjectFolderDot, (theme: Theme) => string> = {
 
 const GROUP_MENU_ACTION_IDS = {
   edit: "group:edit",
+  newThread: "group:new-thread",
+  newThreadDestinationPrefix: "group:new-thread:",
   ungroup: "group:ungroup",
   pin: "group:pin",
   settle: "group:settle",
@@ -128,6 +139,8 @@ const GROUP_PRESSABLE_LAYOUT = {
 export function ThreadGroupHeader(props: {
   readonly heading: ThreadListGroupHeading;
   readonly sharedWakeLabelText: string | undefined;
+  /** At least one project in the group can start a new thread right now. */
+  readonly canNewThread: boolean;
   /** Every machine under the heading lets this connection change its threads. */
   readonly canEdit: boolean;
   /** Every machine under the heading supports pinning and lets this connection change threads. */
@@ -151,12 +164,14 @@ export function ThreadGroupHeader(props: {
   const countLabel = `${heading.count}${heading.partial ? "+" : ""}`;
   const pullRequestLabel = `${heading.pullRequestCount}${heading.partial ? "+" : ""}`;
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const newThreadTitle = m(msg("New thread in group"));
   const settled = heading.section === "settled";
   const snoozed = heading.section === "snoozed";
   const pinned = heading.section === "pinned";
   const snoozeTitle = m(msg("Snooze group"));
   const customSnoozeTitle = m(msg({ context: "custom snooze time" })`Custom…`);
-  // Resolved when the long-press menu opens, so the presets' times are current there.
+  // Resolved when the long-press menu opens, so destinations and preset times are current there.
+  const shownDestinations = useRef<ReadonlyArray<ThreadGroupDestination>>([]);
   const shownSnoozePresets = useRef<ReturnType<typeof resolveThreadListSnoozePresets>>([]);
   const leadingEntries: ReadonlyArray<MenuEntry> = [
     ...(threadGroupPinnable(heading.section)
@@ -197,15 +212,38 @@ export function ThreadGroupHeader(props: {
     systemImage: "clock",
     disabled: !props.canSnooze,
   };
-  // The long-press menu lists the snooze presets in a submenu.
+  // The long-press menu lists multi-project destinations and snooze presets in submenus.
   const contextMenuItems = (): ReadonlyArray<MenuEntry> => {
-    if (snoozed) return [...leadingEntries, wakeEntry, ...editEntries];
+    const destinations = resolveThreadGroupDestinations(heading.group);
+    shownDestinations.current = destinations;
+    const newThreadEntry: MenuEntry =
+      destinations.length > 1
+        ? {
+            id: GROUP_MENU_ACTION_IDS.newThread,
+            title: newThreadTitle,
+            systemImage: "square.and.pencil",
+            children: destinations.map((destination, index) => ({
+              id: `${GROUP_MENU_ACTION_IDS.newThreadDestinationPrefix}${index}`,
+              title: destination.projectLabel,
+              ...(destination.environmentLabel === null
+                ? {}
+                : { subtitle: destination.environmentLabel }),
+            })),
+          }
+        : {
+            id: GROUP_MENU_ACTION_IDS.newThread,
+            title: newThreadTitle,
+            systemImage: "square.and.pencil",
+            disabled: destinations.length === 0,
+          };
+    if (snoozed) return [newThreadEntry, ...leadingEntries, wakeEntry, ...editEntries];
     const presets = resolveThreadListSnoozePresets(
       { secondary: "snooze", now: new Date().toISOString(), presets: props.snoozePresetSettings },
       m,
     );
     shownSnoozePresets.current = presets;
     return [
+      newThreadEntry,
       ...leadingEntries,
       {
         id: GROUP_MENU_ACTION_IDS.snooze,
@@ -230,8 +268,15 @@ export function ThreadGroupHeader(props: {
       ...editEntries,
     ];
   };
-  // The ⋯ menu has no submenus, so its Snooze group asks for a custom time, as the selection bar's More menu does.
+  // The ⋯ menu has no submenus, so multi-project New thread opens an action sheet and Snooze asks
+  // for a custom time, as the selection bar's More menu does.
   const overflowMenuItems: ReadonlyArray<MenuItem> = [
+    {
+      id: GROUP_MENU_ACTION_IDS.newThread,
+      title: newThreadTitle,
+      systemImage: "square.and.pencil",
+      disabled: !props.canNewThread,
+    },
     ...leadingEntries,
     snoozed
       ? wakeEntry
@@ -252,6 +297,18 @@ export function ThreadGroupHeader(props: {
     ...(entry.destructive === undefined ? {} : { destructive: entry.destructive }),
   }));
   const handleMenuAction = (id: string) => {
+    if (id === GROUP_MENU_ACTION_IDS.newThread) {
+      void startNewThreadInGroup(heading.group);
+      return;
+    }
+    if (id.startsWith(GROUP_MENU_ACTION_IDS.newThreadDestinationPrefix)) {
+      const index = Number(id.slice(GROUP_MENU_ACTION_IDS.newThreadDestinationPrefix.length));
+      const destination = Number.isInteger(index) ? shownDestinations.current[index] : undefined;
+      if (destination !== undefined) {
+        startNewThreadInGroupDestination(heading.group, destination.projectRef);
+      }
+      return;
+    }
     if (id === GROUP_MENU_ACTION_IDS.edit) navigation.push("ThreadGroupEdit", heading.group);
     if (id === GROUP_MENU_ACTION_IDS.ungroup) void ungroupThreadGroup(heading.group);
     if (id === GROUP_MENU_ACTION_IDS.pin && props.canPin) {
