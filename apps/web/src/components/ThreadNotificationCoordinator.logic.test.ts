@@ -1,8 +1,11 @@
+import { EnvironmentId, ThreadId, RuntimeRequestId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   createThreadNotificationGate,
   isSnoozedForNotification,
+  quietDelegatedThreadInput,
   RELEASED_COMPLETION_GRACE_MS,
   type ThreadNotificationObservation,
 } from "./ThreadNotificationCoordinator.logic";
@@ -110,6 +113,104 @@ describe("createThreadNotificationGate", () => {
       ["thread", "input"],
       ["thread", "completion"],
     ]);
+  });
+
+  it.each([
+    {
+      ownQuestion: true,
+      userOnly: false,
+      rolledUp: false,
+      linked: false,
+      blocking: true,
+      quiet: true,
+    },
+    {
+      ownQuestion: true,
+      userOnly: false,
+      rolledUp: false,
+      linked: false,
+      blocking: false,
+      quiet: true,
+    },
+    {
+      ownQuestion: true,
+      userOnly: false,
+      rolledUp: false,
+      linked: true,
+      blocking: true,
+      quiet: true,
+    },
+    {
+      ownQuestion: true,
+      userOnly: false,
+      rolledUp: false,
+      linked: true,
+      blocking: false,
+      quiet: false,
+    },
+    {
+      ownQuestion: true,
+      userOnly: true,
+      rolledUp: false,
+      linked: false,
+      blocking: true,
+      quiet: false,
+    },
+    {
+      ownQuestion: false,
+      userOnly: false,
+      rolledUp: true,
+      linked: false,
+      blocking: true,
+      quiet: false,
+    },
+    {
+      ownQuestion: true,
+      userOnly: false,
+      rolledUp: true,
+      linked: false,
+      blocking: true,
+      quiet: false,
+    },
+  ])("silences only a delegated thread's own ordinary question: %j", (row) => {
+    const { gate, notify } = harness();
+    const question = { ...working, attention: "run-1:input" };
+    const thread = {
+      lineage: row.linked
+        ? {
+            rootThreadId: ThreadId.make("root"),
+            parentThreadId: null,
+            relationshipToParent: null,
+          }
+        : {
+            rootThreadId: ThreadId.make("root"),
+            parentThreadId: ThreadId.make("parent"),
+            relationshipToParent: "subagent" as const,
+          },
+      delegatedFrom: row.linked
+        ? {
+            environmentId: EnvironmentId.make("other"),
+            threadId: ThreadId.make("parent"),
+            title: "Parent",
+          }
+        : undefined,
+      pendingRuntimeRequest: row.ownQuestion
+        ? {
+            id: RuntimeRequestId.make("question"),
+            kind: "user_input" as const,
+            blocking: row.blocking,
+            userOnly: row.userOnly,
+            createdAt: DateTime.makeUnsafe(0),
+          }
+        : null,
+    };
+    gate.observe("thread", working, question, {
+      ...visible,
+      quietInput: quietDelegatedThreadInput(thread, row.rolledUp ? "user_input" : null),
+    });
+    expect(notify.mock.calls).toEqual(row.quiet ? [] : [["thread", "input"]]);
+    gate.observe("thread", question, { ...working, attention: "run-1:approval" }, visible);
+    expect(notify.mock.calls).toHaveLength(row.quiet ? 1 : 2);
   });
 
   it("never notifies existing, archived or stopped completions, including when unarchived", () => {
