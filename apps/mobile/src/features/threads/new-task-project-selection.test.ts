@@ -116,6 +116,24 @@ describe("resolveEnvironmentProjectMatch", () => {
     expect(resolveEnvironmentProjectMatch(target, selected)).toBe(target[1]);
     expect(isSameRepository(target[1]!, selected)).toBe(true);
   });
+
+  it("prefers the same title among multiple clones of the same repository", () => {
+    const selected = makeProject("t3code", "mac", {
+      title: "T3 Nightly",
+      repositoryKey: "github.com/t3tools/t3code",
+    });
+    const target = [
+      makeProject("t3code-a", "server", {
+        title: "T3 Main",
+        repositoryKey: "github.com/t3tools/t3code",
+      }),
+      makeProject("t3code-b", "server", {
+        title: "T3 Nightly",
+        repositoryKey: "github.com/t3tools/t3code",
+      }),
+    ];
+    expect(resolveEnvironmentProjectMatch(target, selected)).toBe(target[1]);
+  });
 });
 
 describe("resolveDraftProjectSelection", () => {
