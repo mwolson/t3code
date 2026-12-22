@@ -1,13 +1,19 @@
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
-const { enqueueNewChat, restoreDraftAttachments } = vi.hoisted(() => ({
+const { enqueueNewChat, restoreDraftAttachments, configByEnv, shells } = vi.hoisted(() => ({
   enqueueNewChat: vi.fn<typeof import("./threadOutbox.ts").enqueueNewChat>(async () => ({
     queued: true,
   })),
   restoreDraftAttachments: vi.fn(),
+  configByEnv: new Map<string, { readonly settings: typeof DEFAULT_SERVER_SETTINGS }>(),
+  shells: {
+    current: [] as ReadonlyArray<{
+      readonly group?: { readonly id: string; readonly name: string } | null;
+    }>,
+  },
 }));
 
 const photo = {
@@ -67,7 +73,11 @@ vi.mock("./preferences.ts", () => ({
   readPreferences: () => ({ useLastProjectForNewThreads: false, lastThreadProject: null }),
   savePreferences: async () => {},
 }));
-vi.mock("./server.ts", () => ({ serverEnvironment: { configValueAtom: () => Atom.make(null) } }));
+vi.mock("./server.ts", () => ({
+  serverEnvironment: {
+    configValueAtom: (environmentId: string) => Atom.make(configByEnv.get(environmentId) ?? null),
+  },
+}));
 vi.mock("./threadOutbox.ts", () => ({
   enqueueNewChat,
   pendingTasksAtom: Atom.make([]),
@@ -78,6 +88,9 @@ vi.mock("./threads.ts", () => ({
   environmentThreadShells: {
     threadShellAtom: ({ threadId }: { threadId: string }) =>
       Atom.make(threadId === "sent" ? {} : null),
+    get threadShellsAtom() {
+      return Atom.make(shells.current);
+    },
   },
   composerSettingsAtom: ({ threadId }: { readonly threadId: string }) =>
     threadId === "unsent"
@@ -92,6 +105,7 @@ vi.mock("./threads.ts", () => ({
 import * as drafts from "./composerDrafts.ts";
 import {
   beginNewChatFromPullRequest,
+  beginNewChatInGroup,
   newChatDraftAtom,
   newChatSent,
   pendingTasksAtom,
@@ -113,6 +127,8 @@ const pullRequestReference = "https://github.com/acme/repo/pull/123";
 
 beforeEach(() => {
   enqueueNewChat.mockClear();
+  configByEnv.clear();
+  shells.current = [];
   beginNewChatFromPullRequest({
     environmentId: EnvironmentId.make("env"),
     projectId: ProjectId.make("project"),
@@ -235,4 +251,27 @@ it("holds an incoming share until the sent draft is reset, and releases it when 
   const failing = sendNewChat(sent.threadId, () => Promise.reject(new Error("disk full")));
   await newChatSent(sent.threadId);
   await expect(failing).rejects.toThrow("disk full");
+});
+
+it("keeps a group draft's group across project switches, refreshes renames, and clears it on reset", async () => {
+  const group = { id: "group-1", name: "Release" };
+  configByEnv.set("env", { settings: { ...DEFAULT_SERVER_SETTINGS, threadGroupsEnabled: true } });
+  const draft = beginNewChatInGroup({
+    environmentId: EnvironmentId.make("env"),
+    projectId: ProjectId.make("project"),
+    group,
+  });
+  updateNewChat({ projectId: ProjectId.make("other-project") });
+  expect(appAtomRegistry.get(newChatDraftAtom)?.group).toEqual(group);
+
+  shells.current = [{ group: { id: "group-1", name: "Release v2" } }];
+  await send();
+  expect(enqueueNewChat.mock.calls[0]?.[0].group).toEqual({ id: "group-1", name: "Release v2" });
+
+  configByEnv.set("env", { settings: { ...DEFAULT_SERVER_SETTINGS, threadGroupsEnabled: false } });
+  await send();
+  expect(enqueueNewChat.mock.calls[1]?.[0].group).toBeUndefined();
+
+  resetNewChat(draft);
+  expect(appAtomRegistry.get(newChatDraftAtom)?.group).toBeUndefined();
 });

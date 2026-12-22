@@ -689,6 +689,7 @@
   ],
   "1f2a2df3d9d79339": [["section"], " (", ["count"], ")"],
   "d5b0e09ba936e07b": "Arbetar",
+  "06d824749013e56a": "Ny tråd i gruppen",
   "7a5fe3b80532692e": "Pausa grupp",
   "9d9449dceadb1b2c": [
     [
@@ -14615,5 +14616,6 @@
   "8e371011c030c973": ["+", ["percent"], " % om ", ["duration"]],
   "69b9a667f6add019": ["Referens i ", ["source"]],
   "e6c146f0658a3f90": "Väntar på",
-  "66f15c9cdaf8ad9f": "Den här filen kan inte förhandsgranskas här. Spara eller dela den för att öppna den i en annan app."
+  "66f15c9cdaf8ad9f": "Den här filen kan inte förhandsgranskas här. Spara eller dela den för att öppna den i en annan app.",
+  "3054a3b9fe618eeb": ["I gruppen ", ["name"]]
 }

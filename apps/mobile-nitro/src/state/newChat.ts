@@ -1,4 +1,5 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { resolveDraftSendGroup } from "@t3tools/client-runtime/state/thread-groups";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import {
@@ -13,6 +14,7 @@ import {
   type RuntimeMode,
   type ScopedThreadRef,
   type ServerConfig,
+  type ThreadGroup,
   ThreadId,
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -68,6 +70,8 @@ export type NewChatDraft = {
   readonly repositories: ReadonlyArray<string> | null;
   /** A pull request the thread starts from, in its own worktree at the PR's head. */
   readonly pullRequestReference?: string;
+  /** The thread group this draft joins when sent ("New thread in group"). */
+  readonly group?: ThreadGroup;
 };
 
 const freshDraft = (previous?: NewChatDraft): NewChatDraft => ({
@@ -253,6 +257,22 @@ export function beginNewChatFromPullRequest(input: {
   return draft;
 }
 
+/** Opens a draft whose thread joins `group` when sent. */
+export function beginNewChatInGroup(input: {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+  readonly group: ThreadGroup;
+}): NewChatDraft {
+  const draft: NewChatDraft = {
+    ...freshDraft(),
+    environmentId: input.environmentId,
+    projectId: input.projectId,
+    group: input.group,
+  };
+  appAtomRegistry.set(newChatDraftAtom, draft);
+  return draft;
+}
+
 export function updateNewChat(patch: Partial<Omit<NewChatDraft, "threadId">>): void {
   const current = appAtomRegistry.get(newChatDraftAtom);
   if (current === null) return;
@@ -383,6 +403,11 @@ export async function startNewChat(input: {
   );
   const records = [...(input.mentions?.records ?? []), ...(chips.context?.records ?? [])];
   const title = newChatTitle(text, input.attachments);
+  const sendGroup = resolveDraftSendGroup(
+    draft.group,
+    appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
+    config?.settings.threadGroupsEnabled === true,
+  );
   const outcome = await enqueueNewChat({
     environmentId,
     threadId: draft.threadId,
@@ -393,6 +418,7 @@ export async function startNewChat(input: {
     ...(workspaceMode === "worktree" && draft.pullRequestReference
       ? { pullRequestReference: draft.pullRequestReference }
       : {}),
+    ...(sendGroup === undefined ? {} : { group: sendGroup }),
     attachments: input.attachments,
     title,
     modelSelection,
