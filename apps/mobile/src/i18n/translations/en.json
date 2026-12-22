@@ -14524,5 +14524,6 @@
   "eb1790e015a8b351": ["+", ["percent"], "% Resets momentarily"],
   "8e371011c030c973": ["+", ["percent"], "% in ", ["duration"]],
   "69b9a667f6add019": ["Reference in ", ["source"]],
-  "e6c146f0658a3f90": "Waiting on"
+  "e6c146f0658a3f90": "Waiting on",
+  "66f15c9cdaf8ad9f": "This file cannot be previewed here. Save or share it to open it in another app."
 }
