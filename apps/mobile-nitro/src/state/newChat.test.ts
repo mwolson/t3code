@@ -1,5 +1,15 @@
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
-import { DEFAULT_SERVER_SETTINGS, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
+  ProjectId,
+  type ServerConfig,
+  ThreadId,
+} from "@t3tools/contracts";
+import {
+  formatComposerContextReference,
+  threadContextRecord,
+} from "@t3tools/shared/composerContextReferences";
 import { Atom } from "effect/reactivity";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
@@ -8,7 +18,7 @@ const { enqueueNewChat, restoreDraftAttachments, configByEnv, shells } = vi.hois
     queued: true,
   })),
   restoreDraftAttachments: vi.fn(),
-  configByEnv: new Map<string, { readonly settings: typeof DEFAULT_SERVER_SETTINGS }>(),
+  configByEnv: new Map<string, Partial<ServerConfig>>(),
   shells: {
     current: [] as ReadonlyArray<{
       readonly group?: { readonly id: string; readonly name: string } | null;
@@ -22,7 +32,7 @@ const photo = {
   name: "photo.png",
   mimeType: "image/png",
   sizeBytes: 10,
-  kind: "image",
+  kind: "image" as const,
   width: 1,
   height: 1,
   thumbnailPath: "",
@@ -60,13 +70,31 @@ vi.mock("../platform/native.ts", () => ({
   }),
 }));
 vi.mock("./composerAttachments.ts", () => ({
-  draftAttachmentsAtom: () => Atom.make([]),
-  readDraftAttachments: () => [],
-  restoreDraftAttachments,
+  draftAttachmentsAtom: (key: string) => Atom.map(attachmentsAtom, (drafts) => drafts[key] ?? []),
+  draftImportsPending: () => false,
+  readDraftAttachments: (key: string) => appAtomRegistry.get(attachmentsAtom)[key] ?? [],
+  restoreDraftAttachments: (
+    key: string,
+    environmentId: EnvironmentId,
+    attachments: ReadonlyArray<typeof photo>,
+  ) => {
+    restoreDraftAttachments(key, environmentId, attachments);
+    appAtomRegistry.update(attachmentsAtom, (current) => ({ ...current, [key]: attachments }));
+  },
+  moveDraftAttachments: (from: string, to: string) => {
+    const moved = appAtomRegistry.get(attachmentsAtom)[from] ?? [];
+    if (moved.length === 0) return;
+    appAtomRegistry.update(attachmentsAtom, (current) => {
+      const { [from]: _removed, ...rest } = current;
+      return { ...rest, [to]: [...(current[to] ?? []), ...moved] };
+    });
+  },
 }));
-vi.mock("../features/modelPicker/modelOptions.ts", () => ({}));
 vi.mock("../features/notifications/pushRegistration.ts", () => ({
   armLiveActivityForLocalWork: () => {},
+}));
+vi.mock("../features/voice/voiceSession.ts", () => ({
+  globalVoiceSession: { cancel: vi.fn() },
 }));
 vi.mock("../i18n/messages.ts", () => ({ m: String }));
 vi.mock("./preferences.ts", () => ({
@@ -92,10 +120,24 @@ vi.mock("./threads.ts", () => ({
       return Atom.make(shells.current);
     },
   },
-  composerSettingsAtom: ({ threadId }: { readonly threadId: string }) =>
-    threadId === "unsent"
-      ? unsentSettings
-      : Atom.make({ modelSelection: { instanceId: "codex", model: "gpt-5" } }),
+  composerSettingsAtom: ({
+    environmentId,
+    threadId,
+  }: {
+    readonly environmentId: string;
+    readonly threadId: string;
+  }) => {
+    if (threadId !== "unsent" && threadId !== "photo-only") {
+      return Atom.make({ modelSelection: { instanceId: "codex", model: "gpt-5" } });
+    }
+    const key = `${environmentId}:${threadId}`;
+    let atom = settingsByKey.get(key);
+    if (!atom) {
+      atom = key === "env:unsent" ? unsentSettings : Atom.make<object>({}).pipe(Atom.keepAlive);
+      settingsByKey.set(key, atom);
+    }
+    return atom;
+  },
   environmentProjects: {
     projectAtom: () =>
       Atom.make({ id: "project", title: "Project", workspaceRoot: "/repo", scripts: [] }),
@@ -117,9 +159,14 @@ import {
   updateNewChat,
 } from "./newChat.ts";
 import { appAtomRegistry } from "./registry.ts";
-import { addPullRequestContext } from "./reviewComments.ts";
+import { addPullRequestContext, readPendingReviewComments } from "./reviewComments.ts";
+import { composerSettingsAtom } from "./threads.ts";
 
 const unsentSettings = Atom.make<object>({}).pipe(Atom.keepAlive);
+const attachmentsAtom = Atom.make<Readonly<Record<string, ReadonlyArray<typeof photo>>>>({}).pipe(
+  Atom.keepAlive,
+);
+const settingsByKey = new Map<string, ReturnType<typeof Atom.make<object>>>();
 const queued = Atom.make<object | null>({}).pipe(Atom.keepAlive);
 const outboxReady = Promise.withResolvers<boolean>();
 
@@ -149,7 +196,7 @@ const send = (overrides: { readonly isGitRepo?: boolean } = {}) => {
   });
 };
 
-it("reopens only the unsent draft and leaves its content on its environment when switching", async () => {
+it("reopens only the unsent draft and moves its content when switching environments", async () => {
   const pending = () => appAtomRegistry.get(pendingTasksAtom(undefined));
   const restoring = restoreUnsentNewChats();
   await drafts.waitForComposerDraftsLoaded();
@@ -177,17 +224,133 @@ it("reopens only the unsent draft and leaves its content on its environment when
   expect(saved.baseBranch).toBe("release");
   expect(pending()).toMatchObject([{ title: "Check the build", draft: saved }]);
 
+  const mention = threadContextRecord(
+    { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("ref") },
+    "Build",
+  );
+  drafts.addComposerDraftRecord("env:unsent", mention);
+  drafts.setComposerDraftText(
+    "env:unsent",
+    `Check the build ${formatComposerContextReference(mention)}`,
+  );
+  const chip = pullRequestComposerContext(
+    {
+      number: 123,
+      title: "Fix the build",
+      url: pullRequestReference,
+      headBranch: "fix-build",
+      baseBranch: "main",
+      state: "open",
+      isDraft: false,
+    },
+    "pr-unsent",
+  );
+  addPullRequestContext(
+    { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("unsent") },
+    chip,
+  );
+
   appAtomRegistry.set(newChatDraftAtom, saved);
   const other = EnvironmentId.make("other");
-  updateNewChat({ environmentId: other, projectId: null });
-  expect(drafts.readComposerDraft("env:unsent").text).toBe("Check the build");
-  selectNewChatProject(other, ProjectId.make("next"));
-  expect(drafts.readComposerDraft("other:unsent")).toEqual({ text: "", records: [] });
+  configByEnv.set("other", {
+    settings: DEFAULT_SERVER_SETTINGS,
+    providers: [],
+  });
+  expect(updateNewChat({ environmentId: other, projectId: null })).toBe(true);
+  expect(drafts.readComposerDraft("env:unsent")).toEqual({ text: "", records: [] });
+  expect(drafts.readComposerDraft("other:unsent")).toMatchObject({
+    text: `Check the build ${formatComposerContextReference(mention)}`,
+    records: [mention],
+    newChat: { environmentId: other, projectId: null },
+  });
+  // Even before a destination project is picked, the moved draft stays reachable in Unsent.
   expect(pending()).toMatchObject([
-    { title: "Check the build", draftKey: "env:unsent", draft: saved },
+    {
+      draftKey: "other:unsent",
+      environmentId: other,
+      projectId: null,
+    },
   ]);
-  drafts.setComposerDraftText("env:unsent", " ");
+  expect(appAtomRegistry.get(attachmentsAtom)["env:unsent"]).toBeUndefined();
+  expect(appAtomRegistry.get(attachmentsAtom)["other:unsent"]).toEqual([photo]);
+  expect(
+    readPendingReviewComments({
+      environmentId: EnvironmentId.make("env"),
+      threadId: ThreadId.make("unsent"),
+    }),
+  ).toEqual([]);
+  expect(
+    readPendingReviewComments({ environmentId: other, threadId: ThreadId.make("unsent") }),
+  ).toMatchObject([{ record: chip }]);
+  // Destination has no `claude/haiku` provider, so the model pick drops while runtimeMode stays.
+  expect(appAtomRegistry.get(unsentSettings)).toEqual({});
+  expect(
+    appAtomRegistry.get(
+      composerSettingsAtom({ environmentId: other, threadId: ThreadId.make("unsent") }),
+    ),
+  ).toEqual({ runtimeMode: "approval-required" });
+
+  selectNewChatProject(other, ProjectId.make("next"));
+  expect(pending()).toMatchObject([
+    {
+      draftKey: "other:unsent",
+      environmentId: other,
+      projectId: ProjectId.make("next"),
+    },
+  ]);
+
+  drafts.forgetNewChatTarget("other:unsent");
   expect(pending()).toEqual([]);
+});
+
+it("prefers content typed on the shown environment over a disabled saved environment", () => {
+  const disabled = EnvironmentId.make("disabled");
+  const shown = EnvironmentId.make("shown");
+  const target = EnvironmentId.make("target");
+  const threadId = ThreadId.make("fallback-thread");
+  const draft = {
+    threadId,
+    environmentId: disabled,
+    projectId: ProjectId.make("old-project"),
+    workspaceMode: null,
+    baseBranch: null,
+    startFromOrigin: null,
+    repositories: null,
+  };
+  appAtomRegistry.set(newChatDraftAtom, draft);
+  drafts.setComposerDraftText(`${disabled}:${threadId}`, "Old text on disabled");
+  drafts.setNewChatTarget(draft, { attachments: [] });
+  drafts.setComposerDraftText(`${shown}:${threadId}`, "Typed on shown");
+
+  // Non-environment edits (like toggling worktree) never move typed text onto the disabled host.
+  expect(updateNewChat({ workspaceMode: "worktree" })).toBe(false);
+  expect(drafts.readComposerDraft(`${shown}:${threadId}`).text).toBe("Typed on shown");
+  expect(drafts.readComposerDraft(`${disabled}:${threadId}`).text).toBe("Old text on disabled");
+
+  // Picking a project on `shown` keeps what was typed there and leaves `disabled` untouched.
+  expect(
+    updateNewChat(
+      { environmentId: shown, projectId: ProjectId.make("shown-project") },
+      { fromEnvironmentId: shown },
+    ),
+  ).toBe(false);
+  expect(drafts.readComposerDraft(`${shown}:${threadId}`).text).toBe("Typed on shown");
+  expect(drafts.readComposerDraft(`${disabled}:${threadId}`).text).toBe("Old text on disabled");
+
+  // Switching from `shown` (when `draft.environmentId` was disabled) moves what was typed on `shown`.
+  appAtomRegistry.set(newChatDraftAtom, draft);
+  expect(
+    updateNewChat(
+      { environmentId: target, projectId: ProjectId.make("target-project") },
+      { fromEnvironmentId: shown },
+    ),
+  ).toBe(true);
+  expect(drafts.readComposerDraft(`${shown}:${threadId}`).text).toBe("");
+  expect(drafts.readComposerDraft(`${target}:${threadId}`).text).toBe("Typed on shown");
+  expect(drafts.readComposerDraft(`${disabled}:${threadId}`).text).toBe("Old text on disabled");
+
+  drafts.forgetNewChatTarget(`${disabled}:${threadId}`);
+  drafts.forgetNewChatTarget(`${target}:${threadId}`);
 });
 
 it("starts a pull request chat switched to the current checkout without the pull request", async () => {

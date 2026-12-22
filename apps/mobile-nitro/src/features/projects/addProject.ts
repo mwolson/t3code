@@ -22,7 +22,11 @@ import type { StackNavigationProp } from "nitro-ui-navigation";
 import { m } from "../../i18n/messages.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { openUrl } from "../../platform/native.ts";
-import { setComposerDraftText } from "../../state/composerDrafts.ts";
+import {
+  isEmptyComposerDraft,
+  readComposerDraft,
+  setComposerDraftText,
+} from "../../state/composerDrafts.ts";
 import { newChatDraftAtom, selectNewChatProject } from "../../state/newChat.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -134,7 +138,10 @@ export function openNewChatOnProject(
     if (!ref.prompt) return;
     const draft = appAtomRegistry.get(newChatDraftAtom);
     if (draft !== null) {
-      setComposerDraftText(`${ref.environmentId}:${draft.threadId}`, ref.prompt);
+      const key = `${ref.environmentId}:${draft.threadId}`;
+      if (isEmptyComposerDraft(readComposerDraft(key))) {
+        setComposerDraftText(key, ref.prompt);
+      }
     }
   };
   const routes = navigation.getState().routes;
