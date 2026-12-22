@@ -18,6 +18,7 @@ import {
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -770,3 +771,110 @@ it.effect(
     }).pipe(Effect.provide(layer));
   },
 );
+it.effect.each([
+  {
+    name: "keeps the thread open after a steer read once settle was requested",
+    status: "completed" as const,
+    completedOffsetMs: 30_000,
+    settles: false,
+  },
+  {
+    name: "settles after an earlier steer whose completion predates the settle request",
+    status: "completed" as const,
+    completedOffsetMs: -30_000,
+    settles: true,
+  },
+  {
+    name: "settles when a steer after the settle request was cancelled instead of read",
+    status: "cancelled" as const,
+    completedOffsetMs: 30_000,
+    settles: true,
+  },
+])("settleAfterRun $name", ({ status, completedOffsetMs, settles }) => {
+  const projectId = ProjectId.make("project:thread-management:settle-after-steer");
+  const threadId = ThreadId.make("thread:thread-management:settle-after-steer");
+  const layer = makeLayer();
+
+  return Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+
+    yield* TestClock.adjust(Duration.millis(60_000));
+    const requestedAt = yield* DateTime.now;
+    const completedAt = DateTime.makeUnsafe(
+      DateTime.toEpochMillis(requestedAt) + completedOffsetMs,
+    );
+
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("settle-steer:create"),
+      threadId,
+      projectId,
+      title: "Settle steer",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("settle-steer:run1"),
+      threadId,
+      messageId: MessageId.make("settle-steer:run1"),
+      text: "Original",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const projection = yield* orchestrator.getThreadProjection(threadId);
+    const run1 = projection.runs[0]!;
+    const originalItem = projection.turnItems.find(
+      (item): item is Extract<typeof item, { readonly type: "user_message" }> =>
+        item.type === "user_message",
+    )!;
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make("settle-steer:steer-item"),
+          type: "turn-item.updated",
+          threadId,
+          runId: run1.id,
+          occurredAt: completedAt,
+          payload: {
+            ...originalItem,
+            id: `${originalItem.id}:steer` as typeof originalItem.id,
+            messageId: MessageId.make("settle-steer:steer-msg"),
+            ordinal: originalItem.ordinal + 1,
+            text: "Steered",
+            inputIntent: "steer",
+            status,
+            startedAt: completedAt,
+            completedAt,
+          },
+        },
+        {
+          id: EventId.make("settle-steer:run1-done"),
+          type: "run.updated",
+          threadId,
+          runId: run1.id,
+          occurredAt: requestedAt,
+          payload: {
+            ...run1,
+            status: "completed",
+            startedAt: requestedAt,
+            completedAt: requestedAt,
+          },
+        },
+      ],
+    });
+
+    yield* threads.settleAfterRun({ projectId, threadId, runId: run1.id });
+    const after = yield* orchestrator.getThreadProjection(threadId);
+    expect(after.thread.settledAt !== null).toBe(settles);
+  }).pipe(Effect.provide(layer));
+});
