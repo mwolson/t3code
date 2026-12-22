@@ -1117,6 +1117,15 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           },
         ]
       : []),
+    ...(inspectorPreview === undefined && gitMenu.pullRequestButton?.kind === "action"
+      ? [
+          {
+            id: "pull-request",
+            title: gitMenu.pullRequestButton.title,
+            systemImage: gitMenu.pullRequestButton.icon,
+          },
+        ]
+      : []),
     ...(cwd === null || inspectorPreview !== undefined
       ? []
       : [
@@ -1190,7 +1199,10 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           title,
           subtitle,
           contentSides.contentWidth,
-          headerActions.length + 1 + Number(terminalMenuItems.length > 0),
+          headerActions.length +
+            1 +
+            Number(terminalMenuItems.length > 0) +
+            Number(gitMenu.pullRequestButton?.kind === "menu"),
         )
       : { title, subtitle };
 
@@ -1321,6 +1333,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             ? { menu: { title: m(msg("More actions")), items: activityMenuItems } }
             : {
                 menus: [
+                  ...(gitMenu.pullRequestButton?.kind === "menu"
+                    ? [gitMenu.pullRequestButton.menu]
+                    : []),
                   {
                     id: "git",
                     title: gitMenu.title,
@@ -1355,6 +1370,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                       openDevicePreview();
                     } else if (id === "browser") {
                       openBrowserPreview();
+                    } else if (
+                      id === "pull-request" &&
+                      gitMenu.pullRequestButton?.kind === "action"
+                    ) {
+                      gitMenu.pullRequestButton.onPress();
                     } else if (id === "git") {
                       if (canUseInspector) toggleInspectorMode("git");
                       else navigation.push("GitOverview", { environmentId, threadId });

@@ -18,6 +18,7 @@ import type { ScopedThreadRef, VcsStatusResult } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { msg, plural, part, select } from "gt-i18n";
 import { useRef } from "react";
+import { Platform } from "nitro-ui-core";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 
 import { m as mNow, type MessageResolver, useMessages } from "../../../i18n/messages.ts";
@@ -31,14 +32,16 @@ import {
   projectAtomOrNone,
   threadEnvironment,
 } from "../../../state/threads.ts";
-import type { MenuItem } from "../../../ui/NavigationBar.tsx";
+import type { HeaderMenu, MenuItem } from "../../../ui/NavigationBar.tsx";
 import { showAlert } from "../../../ui/uikit.ts";
 import {
   changeRequestTermKind,
   pullRequestStatus,
 } from "../../pull-requests/pullRequestPresentation.ts";
+import { resolveThreadPrHeader } from "../threadPrHeader.ts";
 import {
   openExistingPullRequest,
+  openThreadPullRequest,
   pullThreadBranch,
   runThreadGitActionWithPrompt,
   termKind,
@@ -177,6 +180,15 @@ export function useThreadGitMenu(input: {
   readonly title: string;
   readonly items: ReadonlyArray<MenuItem>;
   readonly busy: string | null;
+  readonly pullRequestButton:
+    | {
+        readonly kind: "action";
+        readonly title: string;
+        readonly icon: string;
+        readonly onPress: () => void;
+      }
+    | { readonly kind: "menu"; readonly menu: HeaderMenu }
+    | null;
   readonly linkedPullRequests: {
     readonly totalCount: number;
     readonly hasOverflow: boolean;
@@ -414,10 +426,81 @@ export function useThreadGitMenu(input: {
           : navigation.push("GitOverview", threadRef),
     },
   ];
+  const openLinkedPullRequest = (link: (typeof linkedPrPlan.inline)[number]["link"]) => {
+    if (shell === null) return;
+    navigation.push("PullRequest", {
+      environmentId: shell.environmentId,
+      projectId: shell.projectId,
+      host: link.host,
+      repository: link.repository,
+      number: link.number,
+      title: link.snapshot?.title ?? `#${link.number}`,
+    });
+  };
+  const prHeader = resolveThreadPrHeader({
+    pullRequests: supportsPullRequestLinks ? reconciledPullRequests : [],
+    threadBranch: shell?.branch ?? null,
+    statusBranch: status?.refName ?? null,
+    statusPr: status?.pr,
+    platform: Platform.OS === "ios" ? "ios" : "android",
+    resolve: m,
+  });
+  const pullRequestButton = (() => {
+    if (prHeader === null) return null;
+    if (prHeader.kind === "single") {
+      return {
+        kind: "action" as const,
+        title: prHeader.title,
+        icon: prHeader.icon,
+        onPress: () => {
+          if (prHeader.target.kind === "linked") {
+            openLinkedPullRequest(prHeader.target.link);
+          } else if (target !== null) {
+            openThreadPullRequest(navigation, target, prHeader.target.url);
+          }
+        },
+      };
+    }
+    return {
+      kind: "menu" as const,
+      menu: {
+        id: "pull-request",
+        title: prHeader.title,
+        icon: prHeader.icon,
+        inlineOnAndroid: true,
+        items: [
+          ...prHeader.entries.map((entry) => ({
+            id: entry.id,
+            title: entry.title,
+            icon: entry.icon,
+            ...(entry.subtitle === undefined ? {} : { subtitle: entry.subtitle }),
+            onPress: () => openLinkedPullRequest(entry.link),
+          })),
+          {
+            id: "pr-header-all",
+            title: m(
+              msg`${select(
+                { term: linkedPrTerm },
+                {
+                  mr: "Linked merge requests",
+                  cr: "Linked change requests",
+                  other: "Linked pull requests",
+                },
+              )}`,
+            ),
+            icon: "square.3.layers.3d",
+            onPress: () => navigation.push("ThreadPullRequests", threadRef),
+          },
+        ],
+      },
+    };
+  })();
+
   return {
     title: m(msg("Git controls")),
     items,
     busy: git.operationLabel,
+    pullRequestButton,
     linkedPullRequests: {
       totalCount: linkedPrPlan.totalCount,
       hasOverflow: linkedPrPlan.hasOverflow,

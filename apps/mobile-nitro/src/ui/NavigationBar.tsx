@@ -171,6 +171,8 @@ export type HeaderMenu = {
   readonly title: string;
   readonly icon: string;
   readonly items: ReadonlyArray<MenuItem>;
+  /** Android: give this menu its own toolbar button instead of folding it into the overflow. */
+  readonly inlineOnAndroid?: boolean;
 };
 
 /**
@@ -261,15 +263,15 @@ export function NavigationBar(props: {
     [],
   );
   const visibleMenus = (menus ?? []).filter((entry) => entry.items.length > 0);
-  const encodeInlineMenus =
-    (Platform.OS === "ios" || props.androidMenuButtons === true) && visibleMenus.length > 0;
-  const inlineMenuActions: NavigationAction[] = encodeInlineMenus
-    ? visibleMenus.map((entry) => ({
-        id: `__menu__:${entry.id}`,
-        title: entry.title,
-        systemImage: entry.icon,
-      }))
-    : [];
+  const isInlineMenu = (entry: HeaderMenu) =>
+    Platform.OS === "ios" || props.androidMenuButtons === true || entry.inlineOnAndroid === true;
+  const inlineMenus = visibleMenus.filter(isInlineMenu);
+  const overflowMenus = visibleMenus.filter((entry) => !isInlineMenu(entry));
+  const inlineMenuActions: NavigationAction[] = inlineMenus.map((entry) => ({
+    id: `__menu__:${entry.id}`,
+    title: entry.title,
+    systemImage: entry.icon,
+  }));
   const hasInspectorClose =
     inspectorPane !== null &&
     !props.hideInspectorClose &&
@@ -297,14 +299,12 @@ export function NavigationBar(props: {
   });
   const effectiveMenuItems: NavigationMenuItem[] = [
     ...(menu === undefined ? [] : menu.items.map((item) => toNativeMenuItem(item))),
-    ...(encodeInlineMenus
-      ? visibleMenus.flatMap((entry) =>
-          entry.items.map((item) => toNativeMenuItem(item, `__menu__:${entry.id}:${item.id}`)),
-        )
-      : visibleMenus.flatMap((entry) => entry.items.map((item) => toNativeMenuItem(item)))),
+    ...inlineMenus.flatMap((entry) =>
+      entry.items.map((item) => toNativeMenuItem(item, `__menu__:${entry.id}:${item.id}`)),
+    ),
+    ...overflowMenus.flatMap((entry) => entry.items.map((item) => toNativeMenuItem(item))),
   ];
-  const effectiveMenuTitle =
-    menu?.title ?? (encodeInlineMenus ? undefined : visibleMenus[0]?.title);
+  const effectiveMenuTitle = menu?.title ?? overflowMenus[0]?.title;
   const onAction = (id: string) => {
     if (id === "inspector-close" && inspectorPane !== null) {
       inspectorPane.close();
