@@ -11,6 +11,7 @@ import { textDirection } from "~/textDirection";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { openOnHostLabel, showPullRequestLinkContextMenu } from "./pullRequestLinkContextMenu";
+import { useCanOpenPrInEmacs } from "./emacsPrReviewUrl";
 
 import { changeRequestTermKind } from "./changeRequestTerm";
 
@@ -22,12 +23,18 @@ interface CrumbsPullRequest {
   readonly title: string;
 }
 
-const openNumberContextMenu = (event: ReactMouseEvent, detail: CrumbsPullRequest, m: M): void => {
+const openNumberContextMenu = (
+  event: ReactMouseEvent,
+  detail: CrumbsPullRequest,
+  m: M,
+  openInEmacs: boolean,
+): void => {
   event.preventDefault();
   event.stopPropagation();
   void showPullRequestLinkContextMenu({
     url: detail.url,
     openLabel: openOnHostLabel(sourceControlClients.get(detail.provider), m),
+    openInEmacs,
     position: { x: event.clientX, y: event.clientY },
     source: contextMenuSourceOf(event),
   });
@@ -77,6 +84,7 @@ function NumberLink({
   const m = useMessages();
   const gt = useGT();
   const openLink = useOpenLink(threadRef);
+  const canOpenInEmacs = useCanOpenPrInEmacs();
   return (
     <SharedTooltipTrigger
       render={
@@ -87,7 +95,7 @@ function NumberLink({
           onAuxClick={(event) => {
             if (event.button === 1) void openLink(detail.url, { event }).catch(console.error);
           }}
-          onContextMenu={(event) => openNumberContextMenu(event, detail, m)}
+          onContextMenu={(event) => openNumberContextMenu(event, detail, m, canOpenInEmacs)}
           className={cn(
             "inline-flex shrink-0 cursor-pointer items-center gap-0.5 font-medium underline-offset-2 hover:underline",
             toneClassName,

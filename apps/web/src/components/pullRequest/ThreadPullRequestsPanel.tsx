@@ -45,6 +45,7 @@ import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import type { Unresolved } from "~/i18n/messages";
 import { pullRequestLinkPanelTarget, useOpenPrLink } from "~/lib/openPullRequestLink";
+import { openRemoteEditorUrl } from "~/remoteOpen";
 import { preloadPullRequestDetailPanel } from "../chat/rightPanelSurfacePreload";
 import { useClientSettings } from "~/hooks/useSettings";
 import { usePrimaryEnvironmentId } from "~/state/environments";
@@ -62,6 +63,7 @@ import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { RelativeTime } from "~/components/RelativeTime";
 import { ThreadDetailsIssueRows } from "../chat/ThreadDetailsIssueRows";
+import { EmacsIcon } from "../Icons";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { MiddleTruncate } from "../ui/middle-truncate";
@@ -91,6 +93,7 @@ import {
 } from "./PullRequestSpeedActions";
 
 import { changeRequestTermKind } from "./changeRequestTerm";
+import { buildEmacsPrReviewUrl, useCanOpenPrInEmacs } from "./emacsPrReviewUrl";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const SOURCE_LABELS: Record<ThreadPullRequestLink["source"], string | Msg> = {
@@ -163,12 +166,14 @@ function LinkRowImpl({
   const gt = useGT();
   const resolve = useMessages();
   const openPrLink = useOpenPrLink(threadRef);
+  const canOpenInEmacs = useCanOpenPrInEmacs();
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null);
   const menuAnchor = menuPosition
     ? { getBoundingClientRect: () => new DOMRect(menuPosition.x, menuPosition.y, 0, 0) }
     : undefined;
   const { link, depth, stack } = line;
+  const emacsPrUrl = canOpenInEmacs ? buildEmacsPrReviewUrl(link.url) : null;
   const snapshot = link.snapshot;
   const summary = useSharedPullRequestSummary(threadRef.environmentId, reference, {
     restoreDetail: true,
@@ -450,6 +455,12 @@ function LinkRowImpl({
               <ArrowUpRightIcon className="size-3.5" />
               <T context="verb, open a link">Open</T>
             </MenuItem>
+            {emacsPrUrl ? (
+              <MenuItem onClick={() => void openRemoteEditorUrl(emacsPrUrl)}>
+                <EmacsIcon className="size-3.5" />
+                {gt`Open in ${{ editor: "Emacs" }}`}
+              </MenuItem>
+            ) : null}
             {onSetWatching !== null && open && (watching || canStartWatch) ? (
               <MenuItem onClick={() => onSetWatching(link, !watching)}>
                 {watching ? <EyeOffIcon className="size-3.5" /> : <EyeIcon className="size-3.5" />}
