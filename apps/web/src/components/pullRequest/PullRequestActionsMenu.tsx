@@ -30,11 +30,13 @@ import { Select, msg, T, useGT, useMessages, select } from "gt-react";
 import { useId, useState } from "react";
 
 import { useOpenLink } from "~/browser/useOpenLink";
+import { openRemoteEditorUrl } from "~/remoteOpen";
 
 import { shortcutLabelForCommand } from "~/keybindings";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { EmacsIcon } from "../Icons";
 import { Button } from "../ui/button";
 import {
   Menu,
@@ -58,6 +60,7 @@ import {
 import { PullRequestGlyph } from "./pullRequestIcons";
 import type { PickableEnvironment } from "./pullRequestProjectAssignment.logic";
 import { PullRequestThreadLinks } from "./PullRequestThreadLinks";
+import { buildEmacsPrReviewUrl, useCanOpenPrInEmacs } from "./emacsPrReviewUrl";
 import { useInlineActionConfirm } from "./useInlineActionConfirm";
 
 import { changeRequestTermKind } from "./changeRequestTerm";
@@ -166,6 +169,8 @@ export function PullRequestActionsMenu({
 }) {
   const gt = useGT();
   const openLink = useOpenLink(threadRef);
+  const canOpenInEmacs = useCanOpenPrInEmacs();
+  const emacsPrUrl = canOpenInEmacs ? buildEmacsPrReviewUrl(detail.url) : null;
   const resolve = useMessages();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const inlineConfirm = useInlineActionConfirm(pullRequestKey);
@@ -468,6 +473,12 @@ export function PullRequestActionsMenu({
           <ArrowUpRightIcon className="size-3.5" />
           {openOnHostText}
         </MenuItem>
+        {emacsPrUrl ? (
+          <MenuItem onClick={() => void openRemoteEditorUrl(emacsPrUrl)}>
+            <EmacsIcon className="size-3.5" />
+            {gt`Open in ${{ editor: "Emacs" }}`}
+          </MenuItem>
+        ) : null}
         <MenuItem
           onClick={() =>
             copyReference(
