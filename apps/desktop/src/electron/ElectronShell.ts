@@ -37,6 +37,51 @@ const ZED_SSH_PATHNAME = /^\/(?:[^/@:]+@)?[^/@:]+\/.*$/;
 // TRAMP URLs also forbid multi-hop pipes in the [user@]host segment.
 const TRAMP_SSH_PATHNAME = /^\/(?:[^/@:|]+@)?[^/@:|]+\/.*$/;
 
+const EMACS_PR_REVIEW_HOST = /^[A-Za-z0-9.-]+$/;
+const EMACS_PR_REVIEW_SEGMENT = /^[A-Za-z0-9._-]+$/;
+const EMACS_PR_REVIEW_NUMBER = /^[1-9][0-9]*$/;
+const EMACS_PR_REVIEW_ANCHOR = /^[A-Za-z0-9._-]+$/;
+
+// emacs-url-handler dispatches emacs://pr-review/<host>/<owner...>/<repo>/<number>.
+const isEmacsPrReviewUrl = (url: URL) => {
+  if (
+    url.protocol !== "emacs:" ||
+    url.host !== "pr-review" ||
+    url.username.length > 0 ||
+    url.password.length > 0 ||
+    url.port.length > 0 ||
+    url.hash.length > 0
+  ) {
+    return false;
+  }
+  const segments = url.pathname.startsWith("/") ? url.pathname.slice(1).split("/") : [];
+  if (segments.length < 4) {
+    return false;
+  }
+  const [host, ...rest] = segments;
+  const number = rest.pop();
+  if (
+    host === undefined ||
+    number === undefined ||
+    !EMACS_PR_REVIEW_HOST.test(host) ||
+    host.startsWith(".") ||
+    host.endsWith(".") ||
+    host.includes("..") ||
+    !EMACS_PR_REVIEW_NUMBER.test(number) ||
+    rest.some(
+      (segment) => segment === "." || segment === ".." || !EMACS_PR_REVIEW_SEGMENT.test(segment),
+    )
+  ) {
+    return false;
+  }
+  for (const [key, value] of url.searchParams.entries()) {
+    if (key !== "anchor" || !EMACS_PR_REVIEW_ANCHOR.test(value)) {
+      return false;
+    }
+  }
+  return true;
+};
+
 const isRemoteEditorUrl = (url: URL) =>
   REMOTE_EDITOR_PROTOCOLS.has(url.protocol) &&
   url.username.length === 0 &&
@@ -62,6 +107,7 @@ export function parseSafeExternalUrl(rawUrl: unknown): Option.Option<string> {
     const url = new URL(rawUrl);
     return SAFE_WEB_PROTOCOLS.has(url.protocol) ||
       isAppLaunchUrl(url) ||
+      isEmacsPrReviewUrl(url) ||
       isRemoteEditorUrl(url) ||
       isLocalEditorFileUrl(url)
       ? Option.some(url.href)

@@ -116,6 +116,52 @@ describe("ElectronShell", () => {
     }).pipe(Effect.provide(ElectronShell.layer)),
   );
 
+  it.effect("opens emacs://pr-review deep links", () =>
+    Effect.gen(function* () {
+      openExternalMock.mockResolvedValue(undefined);
+
+      const electronShell = yield* ElectronShell.ElectronShell;
+      const urls = [
+        "emacs://pr-review/github.com/pingdotgg/t3code/1234",
+        "emacs://pr-review/github.com/mwolson/emacs-shared/42?anchor=discussion_r99",
+        "emacs://pr-review/gitlab.com/group/sub/repo/7",
+      ];
+      const results = yield* Effect.forEach(urls, (url) => electronShell.openExternal(url));
+
+      assert.deepEqual(results, [true, true, true]);
+      assert.deepEqual(
+        openExternalMock.mock.calls,
+        urls.map((url) => [url]),
+      );
+    }).pipe(Effect.provide(ElectronShell.layer)),
+  );
+
+  it.effect("does not open invalid emacs:// URLs", () =>
+    Effect.gen(function* () {
+      openExternalMock.mockResolvedValue(undefined);
+
+      const electronShell = yield* ElectronShell.ElectronShell;
+      const results = yield* Effect.forEach(
+        [
+          "emacs://eval/kill-emacs",
+          "emacs://user@pr-review/github.com/a/b/1",
+          "emacs://pr-review:8080/github.com/a/b/1",
+          "emacs://pr-review/github.com/a/b",
+          "emacs://pr-review/github.com/a/b/0",
+          "emacs://pr-review/github.com/a/b/abc",
+          "emacs://pr-review/github.com/../b/1",
+          "emacs://pr-review/github.com/a/b/1?viewer=eval",
+          "emacs://pr-review/github.com/a/b/1?anchor=bad/value",
+          "emacs://pr-review/github.com/a/b/1#frag",
+        ],
+        (url) => electronShell.openExternal(url),
+      );
+
+      assert.deepEqual(results, Array(10).fill(false));
+      assert.equal(openExternalMock.mock.calls.length, 0);
+    }).pipe(Effect.provide(ElectronShell.layer)),
+  );
+
   it.effect("does not open unsafe external URLs", () =>
     Effect.gen(function* () {
       const electronShell = yield* ElectronShell.ElectronShell;

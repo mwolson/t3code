@@ -19,6 +19,7 @@ import { getSourceControlPresentationForKind } from "~/sourceControlPresentation
 import { PullRequestChecksPopover } from "./PullRequestChecksPopover";
 import { pullRequestPanelReference } from "./usePullRequestDetail";
 import { openOnHostLabel, showPullRequestLinkContextMenu } from "./pullRequestLinkContextMenu";
+import { useCanOpenPrInEmacs } from "./emacsPrReviewUrl";
 import {
   PULL_REQUEST_PAGE_ROW_CLASS,
   PULL_REQUEST_ROW_CLASS,
@@ -208,6 +209,7 @@ function PullRequestRowImpl({
   onCloseSweepStart?: (entry: EnvironmentPullRequestEntry, event: PointerEvent) => void;
 }) {
   const m = useMessages();
+  const canOpenInEmacs = useCanOpenPrInEmacs();
   const { Icon, providerName, terminology } = getSourceControlPresentationForKind(entry.provider);
   const resolve = useMessages();
   return (
@@ -253,6 +255,7 @@ function PullRequestRowImpl({
                 void showPullRequestLinkContextMenu({
                   url: entry.url,
                   openLabel: openOnHostLabel(sourceControlClients.get(entry.provider), m),
+                  openInEmacs: canOpenInEmacs,
                   position: { x: event.clientX, y: event.clientY },
                   source: contextMenuSourceOf(event),
                 });
