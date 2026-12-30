@@ -38,6 +38,7 @@ import {
 import {
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
   OrchestratorMcpTarget,
+  type OrchestratorMcpCapabilitiesInput,
   type OrchestratorMcpCapabilitiesResult,
   type OrchestratorMcpThreadListResult,
 } from "@t3tools/contracts/orchestratorMcp";
@@ -2434,10 +2435,16 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       },
     ];
 
-    const capabilitiesWith = (search?: string, providers = catalog) =>
+    const capabilitiesWith = (
+      input: string | OrchestratorMcpCapabilitiesInput = {},
+      providers = catalog,
+    ) =>
       Effect.gen(function* () {
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-        return yield* service.capabilities(scope, search === undefined ? {} : { search });
+        return yield* service.capabilities(
+          scope,
+          typeof input === "string" ? { search: input } : input,
+        );
       }).pipe(
         Effect.provide(
           layerOrchestratorMcp({
@@ -2550,6 +2557,66 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             omitted: 0,
           });
         }
+      }),
+    );
+
+    it.effect(
+      "pages the complete visible catalog in user order including legacy and custom models",
+      () =>
+        Effect.gen(function* () {
+          const first = (yield* capabilitiesWith({
+            providerInstanceId: opencodeInstanceId,
+            modelLimit: 5,
+          })).providers[1]!;
+          assert.equal(first.modelsTotal, 12);
+          assert.equal(first.modelsNextCursor, 5);
+          assert.deepEqual(
+            first.models.map((entry) => entry.id),
+            ["oc/m12", "oc/m01", "oc/m03", "oc/m04", "oc/m05"],
+          );
+          const last = (yield* capabilitiesWith({
+            providerInstanceId: opencodeInstanceId,
+            modelCursor: 5,
+          })).providers[1]!;
+          assert.equal(last.modelsNextCursor, null);
+          assert.equal(last.modelsTotal, 12);
+          assert.deepEqual(
+            last.models.map((entry) => entry.id),
+            ["oc/m06", "oc/m07", "oc/m08", "oc/m09", "oc/m10", "oc/m11", "oc-custom"],
+          );
+          const empty = (yield* capabilitiesWith({
+            providerInstanceId: opencodeInstanceId,
+            modelCursor: 100,
+          })).providers[1]!;
+          assert.deepEqual(empty.models, []);
+          assert.equal(empty.modelsNextCursor, null);
+          const searched = (yield* capabilitiesWith({
+            providerInstanceId: opencodeInstanceId,
+            search: "OpenCode OC M1",
+            modelLimit: 2,
+          })).providers[1]!;
+          assert.deepEqual(
+            searched.models.map((entry) => entry.id),
+            ["oc/m12", "oc/m10"],
+          );
+          assert.equal(searched.modelsTotal, 3);
+          assert.equal(searched.modelsNextCursor, 2);
+        }),
+    );
+
+    it.effect("returns full descriptors only for an explicitly expanded exact model", () =>
+      Effect.gen(function* () {
+        const input = { providerInstanceId: codexInstanceId, model: "gpt-6" };
+        const compact = (yield* capabilitiesWith(input)).providers[0]!;
+        assert.deepEqual(compact.models, [{ id: "gpt-6", label: "Sol" }]);
+        assert.equal(compact.modelsTotal, 1);
+        assert.equal(compact.modelsNextCursor, null);
+        const expanded = (yield* capabilitiesWith({ ...input, includeModelOptions: true }))
+          .providers[0]!;
+        assert.deepEqual(
+          expanded.models[0]?.options,
+          catalog[0]!.models[0]!.capabilities!.optionDescriptors,
+        );
       }),
     );
 
@@ -4831,12 +4898,17 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
               ],
               testCase.name,
             );
+            const firstAdvertised = advertised?.[0];
+            const defaultTier =
+              firstAdvertised !== undefined && "default" in firstAdvertised
+                ? firstAdvertised.default
+                : undefined;
             yield* service.delegateTask(scope, {
               task: "Review the change.",
               target: yield* decodeTarget({
                 ...testCase.target,
                 ...("passAdvertisedTier" in testCase
-                  ? { options: { serviceTier: advertised?.[0]?.default } }
+                  ? { options: { serviceTier: defaultTier } }
                   : {}),
               }),
               mode: "async",
