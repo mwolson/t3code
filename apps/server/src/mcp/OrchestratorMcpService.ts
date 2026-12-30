@@ -115,6 +115,9 @@ import {
   normalizeThreadPullRequestKey,
   visibleThreadPullRequests,
 } from "../sourceControl/threadPullRequests.ts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
+import * as Path from "effect/Path";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -319,6 +322,8 @@ export class OrchestratorMcpService extends Context.Service<
   OrchestratorMcpServiceShape
 >()("t3/mcp/OrchestratorMcpService") {}
 
+const isProjectOperationError = Schema.is(ProjectService.ProjectOperationError);
+
 export const isThreadManagementError = Schema.is(ThreadManagementService.ThreadManagementError);
 
 function failure(code: OrchestratorMcpFailure["code"], message: string): OrchestratorMcpFailure {
@@ -360,6 +365,45 @@ function agentStopReason(reason: string | undefined): string {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+interface ResolvedProjectCheckout {
+  readonly projectId: OrchestrationV2ThreadProjection["thread"]["projectId"];
+  readonly branch: string | null;
+  readonly worktreePath: string | null;
+}
+
+function expandedAbsoluteProjectDirectory(
+  value: string,
+  path: Path.Path,
+  homeDirectory: string,
+): string | null {
+  const expanded = expandHomePath(value.trim(), homeDirectory);
+  return path.isAbsolute(expanded) ? path.resolve(expanded) : null;
+}
+
+function unknownProjectDirectory(path: string): OrchestratorMcpFailure {
+  return failure("invalid_request", `Project directory '${path}' is not a known T3 project.`);
+}
+
+function isMissingWorkspaceRoot(error: ProjectService.ProjectOperationError): boolean {
+  if (error.operation !== "normalize-workspace") {
+    return false;
+  }
+  const cause = error.cause;
+  if (cause === null || typeof cause !== "object" || !("_tag" in cause)) {
+    return false;
+  }
+  return (
+    cause._tag === "WorkspaceRootNotExistsError" || cause._tag === "WorkspaceRootNotDirectoryError"
+  );
+}
+
+function projectDirectoryResolveFailure(absolute: string, error: unknown): OrchestratorMcpFailure {
+  if (isProjectOperationError(error) && !isMissingWorkspaceRoot(error)) {
+    return failure("orchestration_error", `Unable to resolve project directory '${absolute}'.`);
+  }
+  return unknownProjectDirectory(absolute);
 }
 
 function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): OrchestratorMcpScheduledTask {
@@ -1950,6 +1994,7 @@ const make = Effect.gen(function* () {
   const observe = yield* HistoryReads.HistoryReads;
   const random = yield* SecureRandom.SecureRandom;
   const digest = yield* Digest.Digest;
+  const path = yield* Path.Path;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const providerAdapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
@@ -2246,6 +2291,38 @@ const make = Effect.gen(function* () {
     const target = { ...records, providerTurns, contextTransfers: [] };
     return { parent, target, shell, runCount } as const;
   });
+
+  const resolveProjectDirectory = Effect.fn("OrchestratorMcpService.resolveProjectDirectory")(
+    function* (
+      parent: Pick<OrchestrationV2ThreadProjection, "thread">,
+      projectDirectory: string | undefined,
+    ): Effect.fn.Return<ResolvedProjectCheckout, OrchestratorMcpFailure> {
+      if (projectDirectory === undefined) {
+        return {
+          projectId: parent.thread.projectId,
+          branch: parent.thread.branch,
+          worktreePath: parent.thread.worktreePath,
+        };
+      }
+      const absolute = expandedAbsoluteProjectDirectory(
+        projectDirectory,
+        path,
+        yield* HostProcess.HomeDirectory,
+      );
+      if (absolute === null) {
+        return yield* failure(
+          "invalid_request",
+          "projectDirectory must be an absolute path, or a home-relative ~/ path, to a known T3 project.",
+        );
+      }
+      const project = yield* projects
+        .getByWorkspaceRoot(absolute)
+        .pipe(Effect.mapError((error) => projectDirectoryResolveFailure(absolute, error)));
+      if (Option.isNone(project) || project.value.deletedAt !== null)
+        return yield* unknownProjectDirectory(absolute);
+      return { projectId: project.value.id, branch: null, worktreePath: null };
+    },
+  );
 
   const loadProviders = providerRegistry.getProviders;
 
@@ -4288,6 +4365,7 @@ const make = Effect.gen(function* () {
         const { scope, parent } = yield* loadThreadCaller(callerScope, "create_threads");
         const parentRun = ThreadManagementService.latestActiveRun(parent);
         if (
+          parent.thread.deletedAt !== null ||
           parentRun === undefined ||
           parentRun.rootNodeId === null ||
           parentRun.providerInstanceId !== scope.thread.providerInstanceId
@@ -4299,7 +4377,6 @@ const make = Effect.gen(function* () {
         }
         const parentNodeId = parentRun.rootNodeId;
         const providers = yield* loadProviders;
-        const cwd = yield* parentWorkspaceCwd(parent);
         const key = yield* requestKey(input.clientRequestId);
         const created = yield* Effect.forEach(
           input.threads,
@@ -4318,13 +4395,34 @@ const make = Effect.gen(function* () {
               });
               const isRetryOfAcceptedCreation =
                 yield* threadManagement.hasAcceptedReceipt(commandId);
+              const committedThread = isRetryOfAcceptedCreation
+                ? (yield* threadManagement
+                    .getThreadRecords(threadId, [])
+                    .pipe(Effect.mapError(threadManagementFailure))).thread
+                : null;
+              if (committedThread !== null && committedThread.deletedAt !== null) {
+                return yield* failure(
+                  "thread_not_found",
+                  `Thread ${threadId} is no longer available.`,
+                );
+              }
+              const checkout =
+                committedThread === null
+                  ? yield* resolveProjectDirectory(parent, request.projectDirectory)
+                  : {
+                      projectId: committedThread.projectId,
+                      branch: committedThread.branch,
+                      worktreePath: committedThread.worktreePath,
+                    };
+              const destination = { thread: { ...parent.thread, ...checkout } };
+              const destinationCwd = yield* parentWorkspaceCwd(destination);
               const target = isRetryOfAcceptedCreation
                 ? undefined
                 : yield* resolveTargetRechecking({
-                    parent,
+                    parent: destination,
                     target: request.target,
                     providers,
-                    cwd,
+                    cwd: destinationCwd,
                   });
               const runtimeMode = yield* resolveRuntimeMode(
                 parent.thread.runtimeMode,
@@ -4336,11 +4434,11 @@ const make = Effect.gen(function* () {
                 request.interactionMode,
               );
               if (target !== undefined) {
-                yield* assertTargetEnabledForProject(parent, commandId, target);
+                yield* assertTargetEnabledForProject(destination, commandId, target);
               }
               const modelSelection =
                 target?.modelSelection ??
-                (yield* loadThreadRecords(threadId, [])).thread.modelSelection;
+                (committedThread ?? (yield* loadThreadRecords(threadId, [])).thread).modelSelection;
               const title = threadTitle({
                 parentTitle: parent.thread.title,
                 prompt: request.prompt,
@@ -4369,14 +4467,14 @@ const make = Effect.gen(function* () {
                   creationSource: "mcp",
                   commandId,
                   threadId,
-                  projectId: parent.thread.projectId,
+                  projectId: checkout.projectId,
                   title,
                   ...(request.title?.trim() ? { titleRenamed: true } : {}),
                   modelSelection,
                   runtimeMode,
                   interactionMode,
-                  branch: parent.thread.branch,
-                  worktreePath: parent.thread.worktreePath,
+                  branch: checkout.branch,
+                  worktreePath: checkout.worktreePath,
                   ...(parent.thread.toolOverrides === undefined
                     ? {}
                     : { toolOverrides: parent.thread.toolOverrides }),
@@ -4398,6 +4496,16 @@ const make = Effect.gen(function* () {
                   ),
                 ),
               );
+              // A receipt can appear after target resolution; verify the committed thread is still live.
+              const createdProjection = yield* threadManagement
+                .getThreadRecords(threadId, [])
+                .pipe(Effect.mapError(threadManagementFailure));
+              if (createdProjection.thread.deletedAt !== null) {
+                return yield* failure(
+                  "thread_not_found",
+                  `Thread ${threadId} is no longer available.`,
+                );
+              }
               // A replayed creation that carried no prompt has no run yet.
               if (
                 initialMessage !== undefined &&
@@ -4410,18 +4518,17 @@ const make = Effect.gen(function* () {
                   index,
                 });
                 // A receipt can appear after target resolution. Start only the committed selection.
-                const resolvedModelSelection = (yield* loadThreadRecords(threadId, [])).thread
-                  .modelSelection;
+                const resolvedModelSelection = createdProjection.thread.modelSelection;
                 if (!(yield* threadManagement.hasAcceptedReceipt(dispatchCommandId))) {
                   const dispatchTarget = yield* resolveTargetRechecking({
-                    parent,
+                    parent: destination,
                     // Naming the saved model would refuse an inherited one the catalog no longer lists.
                     target: {
                       ...request.target,
                       providerInstanceId: resolvedModelSelection.instanceId,
                     },
                     providers,
-                    cwd,
+                    cwd: destinationCwd,
                     skipProjectEnablementFilter: true,
                     skipAgentModeRefusal: true,
                   });
@@ -5226,6 +5333,7 @@ export const layer: Layer.Layer<
   | ServerConfig.ServerConfig
   | SecureRandom.SecureRandom
   | Digest.Digest
+  | Path.Path
   | ThreadManagementService.ThreadManagementService
   | ThreadLaunchService.ThreadLaunchService
   | GitVcsDriver.GitVcsDriver
