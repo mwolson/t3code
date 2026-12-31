@@ -46,6 +46,19 @@ export function handoffRequestDisplay(
 /** What a link made from the move card lets agents here do there, until the user picks. */
 export const HANDOFF_LINK_DEFAULT_ACCESS: AuthMcpClientAccess = "approval-required";
 
+export const LEAVE_DIRTY_TRACKED_REPOSITORIES_LABEL = msg(
+  "Move anyway and leave these changes behind",
+);
+
+export function dirtyTrackedRepositoriesNotice(
+  repositories: ReadonlyArray<string>,
+  resolve: M = mSource,
+): string {
+  return resolve(
+    msg`Uncommitted changes in ${{ repositories: repositories.join(", ") }} will stay on this machine.`,
+  );
+}
+
 /**
  * Machines the thread's environment has no link to yet, which this client is connected to and
  * knows an address for: it can link them and then move the thread there. Whether its session
