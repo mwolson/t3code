@@ -29,8 +29,10 @@ import {
   deriveResumableRunId,
   deriveThreadActivityRun,
   deriveThreadRuntime,
+  formatBackgroundWorkPillText,
   formatSelectedEffort,
   isBackgroundWorkStopPending,
+  presentBackgroundWorkPill,
   presentRunStop,
   threadRuntimeHasInterruptibleRun,
   deriveThreadPendingBackgroundTasks,
@@ -710,5 +712,93 @@ describe("usageLimitNoticeResetAt", () => {
         nowMs: Date.parse(now),
       }),
     ).toBe(expected);
+  });
+});
+
+describe("presentBackgroundWorkPill", () => {
+  const earlier = DateTime.makeUnsafe("2026-07-28T09:15:00.000Z");
+  const later = DateTime.makeUnsafe("2026-07-28T09:45:00.000Z");
+
+  it("ignores user-action-only tasks, times a single task, and counts multiple tasks", () => {
+    expect(
+      presentBackgroundWorkPill(
+        [{ taskId: "auth", kind: "command", awaited: true, needsUserAction: true }],
+        [],
+      ),
+    ).toBeNull();
+
+    const turnItems = [
+      {
+        id: TurnItemId.make("item-2"),
+        type: "command_execution" as const,
+        nativeItemRef: { nativeId: "call_2" },
+        startedAt: later,
+      },
+      {
+        id: TurnItemId.make("item-1"),
+        type: "command_execution" as const,
+        nativeItemRef: { nativeId: "call_1" },
+        startedAt: earlier,
+      },
+    ];
+
+    const singleWaiting = presentBackgroundWorkPill(
+      [
+        {
+          taskId: "call_1",
+          kind: "command",
+          description: "Download archives",
+          awaited: true,
+        },
+        {
+          taskId: "auth",
+          kind: "command",
+          awaited: true,
+          needsUserAction: true,
+        },
+      ],
+      turnItems,
+    );
+    expect(singleWaiting).toEqual({
+      waiting: true,
+      count: 1,
+      accessibilityLabel: "Waiting · Download archives",
+      startedAtMs: DateTime.toEpochMillis(earlier),
+    });
+    expect(formatBackgroundWorkPillText(singleWaiting!, DateTime.toEpochMillis(now))).toBe(
+      "Waiting · 45m 0s",
+    );
+
+    const multiWaiting = presentBackgroundWorkPill(
+      [
+        { taskId: "call_1", kind: "command", description: "Download archives", awaited: true },
+        { taskId: "call_2", kind: "command", description: "Dev server" },
+      ],
+      turnItems,
+    );
+    expect(multiWaiting).toEqual({
+      waiting: true,
+      count: 2,
+      accessibilityLabel: "Waiting on 2 commands",
+      startedAtMs: null,
+    });
+    expect(formatBackgroundWorkPillText(multiWaiting!, DateTime.toEpochMillis(now))).toBe(
+      "Waiting · 2",
+    );
+
+    const running = presentBackgroundWorkPill(
+      [{ taskId: "call_2", kind: "command", description: "Dev server" }],
+      [],
+    );
+    expect(running).toEqual({
+      waiting: false,
+      count: 1,
+      accessibilityLabel: "Running · Dev server",
+      startedAtMs: null,
+    });
+    expect(formatBackgroundWorkPillText(running!, DateTime.toEpochMillis(now))).toBe("Running");
+    expect(
+      formatBackgroundWorkPillText({ ...running!, count: 2 }, DateTime.toEpochMillis(now)),
+    ).toBe("Running · 2");
   });
 });

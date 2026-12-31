@@ -188,7 +188,7 @@ import {
   ThreadInspectorPreviewContext,
   type ThreadInspectorPreviewTarget,
 } from "./threadInspectorContext.ts";
-import { BackgroundWorkLines } from "./ThreadBackgroundWorkScreen.tsx";
+import { BackgroundWorkLines, BackgroundWorkPill } from "./ThreadBackgroundWorkScreen.tsx";
 import { ThreadGuestShareBar, useThreadGuestShare } from "./ThreadGuestShareBar.tsx";
 import { useCanShareWithGuest } from "./ThreadGuestShareScreen.tsx";
 import { ThreadHandoffCard } from "./ThreadHandoffCard.tsx";
@@ -1340,6 +1340,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           queuedCount={runControls.queuedCount}
           hasSubagents={hasSubagents}
           onOpenAgents={canUseInspectorColumn ? toggleAgentsInspector : undefined}
+          backgroundPill={
+            canShowBackground && accessory !== "background" ? (
+              <BackgroundWorkPill threadRef={threadRef} onPress={showBackgroundWork} />
+            ) : null
+          }
         />
         <PendingReviewComments threadRef={threadRef} onOpenReview={openThreadReview} />
         {approval ? (
@@ -1357,6 +1362,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       approval,
       backgroundTasks.length,
       canOperate,
+      canShowBackground,
       canUseInspectorColumn,
       environmentId,
       guestShare,
@@ -1366,6 +1372,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       openThreadReview,
       runControls.queuedCount,
       shell,
+      showBackgroundWork,
       sideChatsShown,
       threadRef,
       toggleAgentsInspector,

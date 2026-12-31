@@ -30,7 +30,7 @@ import * as DateTime from "effect/DateTime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, part, plural } from "gt-i18n";
-import { useMemo, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -668,48 +668,54 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
 }
 
 /**
- * apps/mobile's floating status pills above the composer: this turn's agents ("2/3", opening the
- * agents screen) beside the queue.
+ * apps/mobile's floating status pills above the composer: collapsed background work, this turn's
+ * agents ("2/3", opening the agents screen), and the queue.
  */
 export function ThreadStatusPills(props: {
   readonly threadRef: ScopedThreadRef;
   readonly queuedCount: number;
   readonly hasSubagents: boolean;
   readonly onOpenAgents?: (() => void) | undefined;
+  readonly backgroundPill?: ReactNode;
 }) {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const turn = useThreadTurnSubagents(props.threadRef);
   const agents = props.hasSubagents ? resolveSubagentPillSegment(turn, m) : null;
-  if (agents === null) return <QueuedPill target={props.threadRef} count={props.queuedCount} />;
+  if (agents === null && props.backgroundPill == null) {
+    return <QueuedPill target={props.threadRef} count={props.queuedCount} />;
+  }
   return (
     <View layout={{ flexDirection: "row", justifyContent: "center", gap: 8 }}>
-      <Pressable
-        onPress={() =>
-          props.onOpenAgents !== undefined
-            ? props.onOpenAgents()
-            : navigation.push("ThreadAgents", props.threadRef)
-        }
-      >
-        <GlassSurface
-          cornerRadius={22}
-          interactive
-          layout={{
-            height: 44,
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 8,
-            paddingLeft: 12,
-            paddingRight: 12,
-          }}
+      {props.backgroundPill ?? null}
+      {agents === null ? null : (
+        <Pressable
+          onPress={() =>
+            props.onOpenAgents !== undefined
+              ? props.onOpenAgents()
+              : navigation.push("ThreadAgents", props.threadRef)
+          }
         >
-          <Icon name="person.2" size={13} color={theme.foreground} />
-          <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
-            {agents.label}
-          </Text>
-        </GlassSurface>
-      </Pressable>
+          <GlassSurface
+            cornerRadius={22}
+            interactive
+            layout={{
+              height: 44,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 8,
+              paddingLeft: 12,
+              paddingRight: 12,
+            }}
+          >
+            <Icon name="person.2" size={13} color={theme.foreground} />
+            <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
+              {agents.label}
+            </Text>
+          </GlassSurface>
+        </Pressable>
+      )}
       <QueuedPill target={props.threadRef} count={props.queuedCount} />
     </View>
   );
