@@ -142,6 +142,7 @@ export function ZipArchiveView(props: {
   readonly name: string;
   readonly url: string | null;
   readonly sizeBytes?: number;
+  readonly onRetry?: () => void;
 }) {
   const [revision, setRevision] = useState(0);
   const [loadAnyway, setLoadAnyway] = useState(false);
@@ -155,7 +156,7 @@ export function ZipArchiveView(props: {
       {...(props.sizeBytes === undefined ? {} : { sizeBytes: props.sizeBytes })}
       limit={loadAnyway ? Infinity : ARCHIVE_MAX_BYTES}
       onLoadAnyway={() => setLoadAnyway(true)}
-      onRetry={() => setRevision((value) => value + 1)}
+      onRetry={props.onRetry ?? (() => setRevision((value) => value + 1))}
     />
   );
 }
