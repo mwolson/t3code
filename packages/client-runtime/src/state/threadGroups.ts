@@ -126,14 +126,12 @@ function pullRequestIdentity(thread: GroupMember) {
   return legacy ? threadPullRequestKeyOf(legacyThreadPullRequestKey(legacy)) : null;
 }
 
-/** The traits that differ between the members of a group. Mobile rows show only these. */
+/** Traits that differ across the group and the layout shared by its rows. */
 export interface GroupDifferences {
   readonly environment: boolean;
   readonly model: boolean;
   readonly pullRequest: boolean;
   readonly project: boolean;
-  /** Two or more traits differ, so they take a line under the title. */
-  readonly multiline: boolean;
   readonly layout: SidebarRowLayout;
 }
 
@@ -142,27 +140,21 @@ const DIFFERENCES_WITH_SUBAGENTS = new WeakMap<GroupDifferences, SidebarRowLayou
 // One shared object for each combination, so a row re-renders only when its traits change.
 const DIFFERENCES: readonly GroupDifferences[] = Array.from({ length: 16 }, (_, mask) => {
   const [environment, model, pullRequest, project] = [1, 2, 4, 8].map((bit) => (mask & bit) !== 0);
-  const multiline = Number(environment) + Number(model) + Number(pullRequest) > 1;
-  const top = [
-    ...(project ? ["projectIcon"] : []),
-    "title",
-    ...(pullRequest ? ["pullRequest"] : []),
-  ];
-  const layoutFor = (subagents: boolean) => {
-    const detail = [
-      ...(environment ? ["environment:wide"] : []),
-      ...(subagents ? ["subagents"] : []),
-      ...(model ? ["agents"] : []),
-    ];
-    // An item takes its first place, so a trait placed above is not hidden.
-    return resolveSidebarRowLayout({
-      top: multiline ? top : [...top, ...detail],
-      bottom: multiline ? detail : [],
-      keep: multiline ? ["bottom"] : [],
+  const layoutFor = (subagents: boolean) =>
+    resolveSidebarRowLayout({
+      top: ["projectIcon", "title"],
+      // Leave the bottom line for run errors so they never replace the computer name.
+      middle: [
+        "environment:wide",
+        ...(subagents ? ["subagents"] : []),
+        "waitingReason",
+        ...(pullRequest || model ? ["spacer"] : []),
+        ...(pullRequest ? ["pullRequest"] : []),
+        ...(model ? ["agents"] : []),
+      ],
+      bottom: [],
       hidden: [
-        "projectIcon",
         "projectName",
-        "environment",
         "branch",
         "terminals",
         "subagents",
@@ -172,13 +164,11 @@ const DIFFERENCES: readonly GroupDifferences[] = Array.from({ length: 16 }, (_, 
         "time",
       ],
     });
-  };
   const differences: GroupDifferences = {
     environment: environment!,
     model: model!,
     pullRequest: pullRequest!,
     project: project!,
-    multiline,
     layout: layoutFor(false),
   };
   DIFFERENCES_WITH_SUBAGENTS.set(differences, layoutFor(true));
