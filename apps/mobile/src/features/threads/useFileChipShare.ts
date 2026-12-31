@@ -53,8 +53,10 @@ export function useFileChipShare(
         { signal: request.signal },
       );
       if (request.signal.aborted) return;
-      const url =
-        result._tag === "Success" ? resolveAssetUrl(httpBaseUrl, result.value.relativeUrl) : null;
+      if (result._tag === "Failure") {
+        throw squashAtomCommandFailure(result);
+      }
+      const url = resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);
       if (url === null) throw new Error(gt`The file could not be loaded. Reconnect and try again.`);
       if (mode === "save-to-library") {
         const file = await downloadAttachmentForPreview({
