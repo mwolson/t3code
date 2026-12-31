@@ -92,3 +92,13 @@ it("opens a saved Devin preference", async () => {
     input: { cwd: "/work", editor: "devin" },
   });
 });
+
+it("defaults to Emacs Client ahead of Cursor when available", async () => {
+  state.allowed.add(secondary);
+  const open = useOpenInPreferredEditor(secondary, ["cursor", "emacsclient", "vscode"]);
+  expect(await open("/work")).toMatchObject({ _tag: "Success", value: "emacsclient" });
+  expect(state.run).toHaveBeenCalledExactlyOnceWith({
+    environmentId: secondary,
+    input: { cwd: "/work", editor: "emacsclient" },
+  });
+});
