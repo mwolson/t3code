@@ -124,6 +124,7 @@ import {
 } from "@t3tools/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
+import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import {
   isRestartNoteContinuation,
@@ -586,6 +587,7 @@ export const layer: Layer.Layer<
       worktreeRestore.markSetupPending,
     );
     const findRemovedWorktree = yield* makeFindRemovedWorktree();
+    const secretRequests = yield* Effect.serviceOption(SecretRequests.SecretRequests);
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const backgroundCompactions = yield* BackgroundCompactionService.BackgroundCompactions;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -2354,6 +2356,20 @@ export const layer: Layer.Layer<
       });
       let effectiveHandoffs = handoffs;
       let resumeFellBack = false;
+      const resolvedMessageText =
+        providerMessage.secretRequestTurnItemId !== undefined && Option.isSome(secretRequests)
+          ? Option.getOrElse(
+              yield* secretRequests.value.wakeDeliveryNote({
+                threadId: input.threadId,
+                turnItemId: providerMessage.secretRequestTurnItemId,
+              }),
+              () => providerMessage.text,
+            )
+          : providerMessage.text;
+      const effectiveProviderMessage =
+        resolvedMessageText === providerMessage.text
+          ? providerMessage
+          : { ...providerMessage, text: resolvedMessageText };
       const slashCommand = isSlashCommandMessage(providerMessage);
       const goalDriver =
         session.driver === "codex" ||
@@ -2366,12 +2382,12 @@ export const layer: Layer.Layer<
         !projection.attempts.some(
           (candidate) => candidate.runId === followUp.id && candidate.reason === "steering_restart",
         );
-      const promptMessage = withMessageReferences(providerMessage, session, opensThread);
+      const promptMessage = withMessageReferences(effectiveProviderMessage, session, opensThread);
       // Keep the item ID in the handoff so the next turn knows the retry delivered it.
       const historyWithPromptReference = (
         items: ReadonlyArray<ProjectionStore.ProviderSwitchHistoryItem>,
       ) =>
-        promptMessage.text === providerMessage.text
+        promptMessage.text === effectiveProviderMessage.text
           ? items
           : items.map((item) =>
               "type" in item &&

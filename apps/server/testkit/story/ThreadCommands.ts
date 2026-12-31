@@ -7,6 +7,7 @@ import {
   IsoDateTime,
   RuntimeRequestId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -514,6 +515,32 @@ export const Thread = {
         threadId: tid,
         reason: "user",
       }),
+  }),
+
+  requestSecret: (threadId: ThreadId): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: "secret_request.record",
+    threadId,
+    build: Effect.fn("Story.Thread.requestSecret")(function* (ctx, tid) {
+      const run = (yield* projectionOf(ctx.orchestrator, tid)).runs.at(-1);
+      if (run === undefined || run.rootNodeId === null) {
+        return yield* new StepFailed({
+          message: `Thread.requestSecret: ${tid} has no run with a root node`,
+        });
+      }
+      const commandId = ctx.nextCommandId("request-secret");
+      return {
+        type: "secret_request.record" as const,
+        commandId,
+        threadId: tid,
+        runId: run.id,
+        nodeId: run.rootNodeId,
+        turnItemId: TurnItemId.make(`turn-item:secret-request:${commandId}`),
+        label: "API token",
+        reason: "Sign in to staging.",
+        secretStatus: "pending" as const,
+      };
+    }),
   }),
 
   /** `as` names the child thread so later steps can address it before its id is known. */
