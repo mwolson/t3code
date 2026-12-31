@@ -14,11 +14,20 @@ import {
   type RelayAgentActivityState,
 } from "@t3tools/contracts/relay";
 import {
+  type AgentAwarenessState,
   type SubagentRequestAwareness,
   projectThreadAwarenessV2,
   subagentUserWait,
   turnItemCanChangeUserWait,
 } from "@t3tools/shared/agentAwareness";
+import {
+  agentAwarenessTransition,
+  personalPublishClaims,
+  type PersonalPublishClaims,
+} from "@t3tools/shared/personalRelay";
+import * as EventStore from "../orchestration-v2/EventStore.ts";
+import * as CompletionEligibility from "./CompletionEligibility.ts";
+import * as PublishSequence from "./PublishSequence.ts";
 import { turnItemUpdateCanEndBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
@@ -167,8 +176,7 @@ export const makeAgentAwarenessPublishWorker = Effect.fnUntraced(function* <R>(
 
 function agentAwarenessPublishIdentity(
   state: RelayAgentActivityState | null,
-  waitRequestId: string | null = null,
-  latestRunId: AgentAwarenessThread["latestRunId"] = null,
+  transitionId: string | null = null,
 ): string {
   if (state === null) {
     return "null";
@@ -176,10 +184,8 @@ function agentAwarenessPublishIdentity(
   const { updatedAt: _updatedAt, modelTitle, ...rest } = state;
   // The relay alerts on every result or wait it receives, and picking another model is not a new one.
   const meaningfulState = isHeartbeatPhase(state.phase) ? { ...rest, modelTitle } : rest;
-  // A publish pause can hide the running phase between two results, just as
-  // a next request reads the same as the last one but is a new wait.
-  const id = state.phase === "completed" || state.phase === "failed" ? latestRunId : waitRequestId;
-  return JSON.stringify(id === null ? meaningfulState : [meaningfulState, id]);
+  // A pause can hide the running phase between results or a change of request.
+  return JSON.stringify(transitionId === null ? meaningfulState : [meaningfulState, transitionId]);
 }
 
 const CLEARED_PUBLISH_IDENTITY = agentAwarenessPublishIdentity(null);
@@ -220,8 +226,8 @@ function isWaitingPhase(phase: RelayAgentActivityState["phase"] | undefined): bo
 }
 
 // The same wait reads the same apart from the project title, which a rename changes.
-function waitIdentity(state: RelayAgentActivityState, waitRequestId: string | null): string {
-  return agentAwarenessPublishIdentity({ ...state, projectTitle: "" }, waitRequestId);
+function waitIdentity(state: RelayAgentActivityState, transitionId: string | null): string {
+  return agentAwarenessPublishIdentity({ ...state, projectTitle: "" }, transitionId);
 }
 
 const RELAY_AGENT_ACTIVITY_DETAIL_MAX_LENGTH = 160;
@@ -247,7 +253,7 @@ const encodeRelayConfiguration = Schema.encodeEffect(
 
 function sanitizeRelayAgentActivityState(
   state: RelayAgentActivityState | null,
-): RelayAgentActivityState | null {
+): AgentAwarenessState | null {
   if (state === null) {
     return null;
   }
@@ -308,10 +314,12 @@ const makePublishProof = Effect.fn("makePublishProof")(function* (input: {
   readonly threadId: ThreadId;
   readonly state: RelayAgentActivityState | null;
   readonly jti: string;
+  readonly claims: PersonalPublishClaims;
 }) {
   const now = yield* DateTime.now;
   const expiresAt = DateTime.add(now, { minutes: 5 });
   const payload = {
+    ...input.claims,
     iss: `t3-env:${input.environmentId}`,
     aud: normalizeRelayIssuer(input.relayIssuer),
     sub: input.environmentId,
@@ -321,7 +329,7 @@ const makePublishProof = Effect.fn("makePublishProof")(function* (input: {
     environmentId: input.environmentId as RelayAgentActivityPublishProofPayload["environmentId"],
     threadId: input.threadId,
     state: input.state,
-  } satisfies RelayAgentActivityPublishProofPayload;
+  } satisfies RelayAgentActivityPublishProofPayload & PersonalPublishClaims;
   const signingKey = yield* EnvironmentSigningKey;
   return yield* signingKey.sign({ typ: RELAY_ACTIVITY_PUBLISH_TYP, payload });
 });
@@ -368,11 +376,9 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
   readonly pendingSubagentRequest: SubagentWait | null;
 }): {
   readonly projectId: string | null;
-  readonly state: RelayAgentActivityState | null;
+  readonly state: AgentAwarenessState | null;
   /** The child request behind the state's wait, when the parent isn't waiting itself. */
   readonly subagentWait: SubagentWait | null;
-  /** The request the state waits on, the thread's own or its child's. */
-  readonly waitRequestId: string | null;
   readonly reason: "snapshot" | "thread-not-found" | "project-not-found";
 } {
   if (Option.isNone(input.thread)) {
@@ -380,7 +386,6 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
       projectId: null,
       state: null,
       subagentWait: null,
-      waitRequestId: null,
       reason: "thread-not-found",
     };
   }
@@ -389,7 +394,6 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
       projectId: input.thread.value.projectId,
       state: null,
       subagentWait: null,
-      waitRequestId: null,
       reason: "project-not-found",
     };
   }
@@ -405,7 +409,6 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
   const childDrivesWait =
     input.pendingSubagentRequest !== null &&
     state?.phase !== projectThreadAwarenessV2(awarenessInput)?.phase;
-  const ownRequest = input.thread.value.pendingRuntimeRequest;
   const subagentWait = childDrivesWait ? input.pendingSubagentRequest : null;
   return {
     projectId: input.thread.value.projectId,
@@ -413,9 +416,6 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
       ? null
       : sanitizeRelayAgentActivityState(state),
     subagentWait,
-    waitRequestId:
-      subagentWait?.requestId ??
-      (ownRequest !== null && ownRequest.kind !== "auth_refresh" ? ownRequest.id : null),
     reason: "snapshot",
   };
 }
@@ -436,7 +436,8 @@ function snoozedCompletion(
 function terminalWorkSinceStart(thread: AgentAwarenessThread, startedAt: number): boolean {
   return (
     thread.latestRunCompletedAt != null &&
-    DateTime.toEpochMillis(thread.latestRunCompletedAt) > startedAt
+    (DateTime.toEpochMillis(thread.latestRunCompletedAt) > startedAt ||
+      (thread.status === "completed" && DateTime.toEpochMillis(thread.updatedAt) > startedAt))
   );
 }
 
@@ -484,6 +485,9 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
   projects,
 }: AgentAwarenessSource) {
   const backgroundRelay = yield* BackgroundRelaySettings.BackgroundRelaySettings;
+  const sequence = yield* PublishSequence.PublishSequence;
+  const completionEligibility = yield* CompletionEligibility.make;
+  const events = yield* EventStore.EventStoreV2;
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const serverEnvironment = yield* ServerEnvironment.ServerEnvironmentIdentity;
   const random = yield* SecureRandom.SecureRandom;
@@ -727,6 +731,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       readonly projectId: string | null;
       readonly state: RelayAgentActivityState | null;
       readonly reason: string;
+      readonly claims: PersonalPublishClaims;
     }) {
       if (cachedRelayClient === undefined) {
         cachedRelayClient = yield* makeRelayClient(relayConfig);
@@ -737,6 +742,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
         environmentId,
         threadId,
         state: input.state,
+        claims: input.claims,
         jti: yield* random.uuidV4(),
       }).pipe(Effect.provideService(EnvironmentSigningKey, signingKey));
 
@@ -771,6 +777,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     });
 
     // Read only this thread; full shell reads would make each activity event scale with all threads.
+    const observedSequence = yield* events.latestSequence({ threadId });
     const threadShell = yield* readAwarenessThread(threadId);
     yield* trackSubagentRequest(threadId, threadShell);
     const publishedStateByThread = yield* Ref.get(publishedStateByThreadRef);
@@ -803,20 +810,14 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       project,
       pendingSubagentRequest: yield* currentSubagentRequestFor(threadId),
     });
-    const publishIdentity = agentAwarenessPublishIdentity(
-      snapshot.state,
-      snapshot.waitRequestId,
-      threadShell?.latestRunId,
-    );
-    if (
-      (snapshot.state?.phase === "completed" || snapshot.state?.phase === "failed") &&
-      !relayMayHoldRow
-    ) {
-      if (Option.isNone(thread) || !terminalWorkSinceStart(thread.value, startedAt)) {
-        outcome("acknowledged");
-        return;
-      }
-    }
+    const transition = Option.isSome(thread)
+      ? agentAwarenessTransition({
+          thread: thread.value,
+          state: snapshot.state,
+          pendingSubagentRequest: snapshot.subagentWait,
+        })
+      : null;
+    const publishIdentity = agentAwarenessPublishIdentity(snapshot.state, transition?.id ?? null);
     const published = publishedStateByThread.get(threadId);
     const unchanged =
       published?.revision === relayConfig.revision && published.identity === publishIdentity;
@@ -844,6 +845,21 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       return;
     }
 
+    const completionEligibleAt =
+      snapshot.state?.phase === "completed" && Option.isSome(thread)
+        ? yield* completionEligibility(thread.value, observedSequence)
+        : null;
+    if (
+      (snapshot.state?.phase === "completed" || snapshot.state?.phase === "failed") &&
+      !relayMayHoldRow
+    ) {
+      const terminalAt =
+        completionEligibleAt ?? (Option.isSome(thread) ? thread.value.latestRunCompletedAt : null);
+      if (terminalAt == null || DateTime.toEpochMillis(terminalAt) <= startedAt) {
+        outcome("acknowledged");
+        return;
+      }
+    }
     // Confirm tombstones over live state to avoid removing active cards.
     // Confirm completion: a run can end moments before its continuation starts, and the relay
     // alerts on every move into completed.
@@ -890,25 +906,36 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       });
       // Settled during the hold, not resumed: alert the current completion, then clear the card
       // on a new window. Only settlement may hide it; queued or silent runs also project to null.
-      const unsettled =
+      const unsettledThread =
         snapshot.state === null &&
         heldCompletions.has(threadId) &&
         Option.isSome(thread) &&
         thread.value.settledOverride === "settled"
-          ? resolveAgentAwarenessRelayPublishSnapshot({
+          ? { ...thread.value, settledOverride: null }
+          : null;
+      const unsettled =
+        unsettledThread === null
+          ? null
+          : resolveAgentAwarenessRelayPublishSnapshot({
               environmentId,
-              thread: Option.some({ ...thread.value, settledOverride: null }),
+              thread: Option.some(unsettledThread),
               project,
               pendingSubagentRequest: null,
-            })
-          : null;
-      if (unsettled?.state?.phase === "completed") {
+            });
+      if (unsettledThread !== null && unsettled?.state?.phase === "completed") {
         const completion = unsettled.state;
         yield* setPendingRemoval(threadId, true);
+        const completionClaims = personalPublishClaims({
+          sequence: yield* sequence.next,
+          thread: unsettledThread,
+          state: completion,
+          completionEligibleAt: yield* completionEligibility(unsettledThread, observedSequence),
+        });
         yield* publishState({
           projectId: unsettled.projectId,
           state: completion,
           reason: unsettled.reason,
+          claims: completionClaims,
         }).pipe(withRelayClientTracing);
         heldCompletions.delete(threadId);
         publishedWaitByThread.delete(threadId);
@@ -916,7 +943,10 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
         yield* Ref.update(publishedStateByThreadRef, (publishedStates) =>
           new Map(publishedStates).set(threadId, {
             revision: relayConfig.revision,
-            identity: agentAwarenessPublishIdentity(completion, null, threadShell?.latestRunId),
+            identity: agentAwarenessPublishIdentity(
+              completion,
+              completionClaims.t3_transition?.id ?? null,
+            ),
           }),
         );
         yield* schedulePublishConfirm(threadId);
@@ -951,7 +981,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
         ? { ...snapshot.state, updatedAt: childAlert.updatedAt }
         : snapshot.state !== null &&
             publishedWait !== undefined &&
-            publishedWait.identity === waitIdentity(snapshot.state, snapshot.waitRequestId)
+            publishedWait.identity === waitIdentity(snapshot.state, transition?.id ?? null)
           ? { ...snapshot.state, updatedAt: publishedWait.updatedAt }
           : snapshot.state;
     // A fresh time makes the relay push again, which renews the activity's stale date.
@@ -965,6 +995,19 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       projectId: snapshot.projectId,
       state,
       reason: snapshot.reason,
+      claims: Option.isSome(thread)
+        ? personalPublishClaims({
+            sequence: yield* sequence.next,
+            thread: thread.value,
+            state,
+            pendingSubagentRequest: snapshot.subagentWait,
+            completionEligibleAt,
+          })
+        : {
+            t3_publish_seq: yield* sequence.next,
+            t3_transition: null,
+            t3_transition_eligible_at: null,
+          },
     }).pipe(withRelayClientTracing);
     if (state !== null && childWait !== null) {
       childWait.child.alert = { requestId: childWait.requestId, updatedAt: state.updatedAt };
@@ -979,7 +1022,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     }
     if (state !== null && isWaitingPhase(state.phase)) {
       publishedWaitByThread.set(threadId, {
-        identity: waitIdentity(state, snapshot.waitRequestId),
+        identity: waitIdentity(state, transition?.id ?? null),
         updatedAt: state.updatedAt,
       });
     } else {
@@ -1362,5 +1405,11 @@ export const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(AgentAwarenessRelay, make).pipe(
-  Layer.provide(BackgroundRelaySettings.layer),
+  Layer.provide(
+    Layer.mergeAll(
+      BackgroundRelaySettings.layer,
+      EventStore.layerFromOrchestrationEventStore,
+      PublishSequence.layer,
+    ),
+  ),
 );

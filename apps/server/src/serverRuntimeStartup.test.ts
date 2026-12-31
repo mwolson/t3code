@@ -59,6 +59,7 @@ import * as RuntimePolicy from "./orchestration-v2/RuntimePolicy.ts";
 import * as ThreadCommandExecutor from "./orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadLaunch from "./orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
+import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.ts";
 import * as Sqlite from "./persistence/Sqlite.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import * as PreviewAgentActivity from "./preview/PreviewAgentActivity.ts";
@@ -401,6 +402,7 @@ const layerStartupDependencies = (options: {
       }),
     ),
     AgentAwarenessRelay.layer.pipe(
+      Layer.provide(OrchestrationEventStore.layer),
       Layer.provide(EnvironmentKeys.layer),
       Layer.provide(layerProjectService),
       Layer.provide(layerServerEnvironment),
