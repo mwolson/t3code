@@ -1659,7 +1659,12 @@ export function AddProjectDestinationScreen(props: {
   readonly repositoryTitle?: string | string[];
   readonly repositoryName?: string | string[];
   readonly prompt?: string | string[];
-  readonly handoff?: (ScopedThreadRef & { readonly turnItemId?: TurnItemId }) | undefined;
+  readonly handoff?:
+    | (ScopedThreadRef & {
+        readonly turnItemId?: TurnItemId;
+        readonly leaveDirtyTrackedRepositoriesBehind?: boolean;
+      })
+    | undefined;
   /** Folder below the repository root the cloned project opens at. */
   readonly subdirectory?: string;
 }) {
@@ -1730,6 +1735,9 @@ export function AddProjectDestinationScreen(props: {
           environmentId: targetId,
           projectId,
           ...(handoff.turnItemId === undefined ? {} : { turnItemId: handoff.turnItemId }),
+          ...(handoff.leaveDirtyTrackedRepositoriesBehind === true
+            ? { leaveDirtyTrackedRepositoriesBehind: true }
+            : {}),
         },
       });
       if (AsyncResult.isFailure(result)) setError(errorMessage(Cause.squash(result.cause), m));
