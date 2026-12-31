@@ -13,6 +13,7 @@ import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 
 import { loadDeviceId, loadOrCreateDeviceId } from "../../connection/backgroundActivity.ts";
+import { backgroundRelayRoute } from "../../connection/relay.ts";
 import { connectionAtomRuntime } from "../../connection/runtime.ts";
 import { m } from "../../i18n/messages.ts";
 import { currentAppState, onAppStateChange } from "../../platform/deviceSignals.ts";
@@ -45,6 +46,7 @@ export interface PushRegistrationSession {
 
 const PUSH_TOKEN_WAIT_MS = 15_000;
 const ACTIVITY_TOKEN_REREGISTER_INTERVAL_MS = 60_000;
+const PERSONAL_FOREGROUND_REREGISTER_INTERVAL_MS = 60_000;
 const INITIAL_RECONCILE_DELAY_MS = 600;
 const LIVE_ACTIVITY_RETRY_DELAY_MS = 15_000;
 const BACKGROUND_ACTIVITY_REGISTRATION_TIMEOUT_MS = 3_000;
@@ -92,6 +94,7 @@ const readAgentActivitySnapshotCommand = createRuntimeCommand(connectionAtomRunt
 let session: PushRegistrationSession | null = null;
 let generation = 0;
 let acceptedSignature: string | null = null;
+let lastAcceptedAt = 0;
 let lastPushToken: string | null = null;
 let running: Promise<boolean> | null = null;
 let rerun = false;
@@ -232,6 +235,7 @@ async function registerOnce(overrideLiveActivities?: boolean): Promise<boolean> 
   if (expected !== generation) return true;
   if (result._tag === "Success") {
     acceptedSignature = signature;
+    lastAcceptedAt = Date.now();
     setState({ status: "registered", withPushToken: Boolean(pushToken) });
     return true;
   }
@@ -599,7 +603,14 @@ export function armLiveActivityForLocalWork(input: {
   readonly threadTitle: string;
   readonly projectTitle: string;
 }): void {
-  if (Platform.OS !== "ios" || session === null || !isLiveActivitiesEnabled()) return;
+  if (
+    backgroundRelayRoute.kind === "disabled" ||
+    Platform.OS !== "ios" ||
+    session === null ||
+    !isLiveActivitiesEnabled()
+  ) {
+    return;
+  }
   const config = appAtomRegistry.get(serverEnvironment.configValueAtom(input.environmentId));
   if (config?.environment.capabilities.agentActivityPublishing === false) return;
 
@@ -697,6 +708,11 @@ export async function readPushSessionClerkToken(): Promise<string | null> {
 
 /** Follows the T3 Connect session: registers on sign-in, stops on sign-out. */
 export function setPushRegistrationSession(next: PushRegistrationSession | null): void {
+  if (backgroundRelayRoute.kind === "disabled") {
+    session = null;
+    setState({ status: "unknown", withPushToken: false });
+    return;
+  }
   const sameAccount = next !== null && session !== null && next.accountId === session.accountId;
   session = next;
   if (sameAccount) {
@@ -707,6 +723,7 @@ export function setPushRegistrationSession(next: PushRegistrationSession | null)
   }
   generation++;
   acceptedSignature = null;
+  lastAcceptedAt = 0;
   registeredActivityPushTokens.clear();
   registeredActivityIds.clear();
   unregisteredStartedActivityIds.clear();
@@ -744,6 +761,12 @@ export function setPushRegistrationSession(next: PushRegistrationSession | null)
   publishAgentActivityWidget({ kind: "loading" });
   stopForegroundListener ??= onAppStateChange((state) => {
     if (state === "active") {
+      if (
+        backgroundRelayRoute.kind === "private" &&
+        Date.now() - lastAcceptedAt >= PERSONAL_FOREGROUND_REREGISTER_INTERVAL_MS
+      ) {
+        acceptedSignature = null;
+      }
       void refreshPushRegistration();
       void reconcileAgentActivityAndLiveActivities().catch(() => undefined);
     } else if (state === "background") {
