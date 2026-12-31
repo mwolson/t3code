@@ -1,10 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  dirtyTrackedRepositoriesNotice,
   HANDOFF_LINK_DEFAULT_ACCESS,
   handoffLinkCandidates,
   handoffRequestDisplay,
   type HandoffRequestItem,
   handoffRequestTarget,
+  LEAVE_DIRTY_TRACKED_REPOSITORIES_LABEL,
 } from "@t3tools/client-runtime/handoff-request";
 import { linkRequestFailureMessage } from "@t3tools/client-runtime/link-request";
 import {
@@ -26,6 +28,7 @@ import { useEnvironmentsWithScope } from "~/state/session";
 import { canMoveThreadsAtom, threadHandoffEnvironment } from "~/state/threadHandoff";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { LinkAccessPicker } from "../settings/LinkAccessPicker";
 import { useHandoffProject } from "./useHandoffProject";
@@ -81,12 +84,15 @@ function PendingHandoffRequest(props: {
     reportDefect: false,
   });
   const [picked, setPicked] = useState<EnvironmentId | null>(null);
+  const [leaveDirtyBehind, setLeaveDirtyBehind] = useState(false);
   const [access, setAccess] = useState<AuthMcpClientAccess>(HANDOFF_LINK_DEFAULT_ACCESS);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Two clicks can land before a render.
   const inFlight = useRef(false);
   const options = targets.data?.options ?? [];
+  const dirtyRepos = targets.data?.dirtyTrackedRepositories ?? [];
+  const dirtyBlocked = dirtyRepos.length > 0 && !leaveDirtyBehind;
   // Machines this client is connected to and may link the thread's environment to itself.
   const candidates = handoffLinkCandidates(useLinkableMachines(props.environmentId, true));
   const mayLink = useEnvironmentsWithScope(candidates, AuthAccessWriteScope);
@@ -141,6 +147,7 @@ function PendingHandoffRequest(props: {
         environmentId,
         turnItemId: item.id,
         ...(projectId === undefined ? {} : { projectId }),
+        ...(leaveDirtyBehind ? { leaveDirtyTrackedRepositoriesBehind: true } : {}),
       },
     });
 
@@ -249,6 +256,20 @@ function PendingHandoffRequest(props: {
           </div>
         ) : null}
         {project.picker}
+        {dirtyRepos.length > 0 ? (
+          <div className="flex flex-col gap-2 rounded-md border border-warning/35 bg-warning/10 p-2.5 text-xs">
+            <p className="text-foreground">{dirtyTrackedRepositoriesNotice(dirtyRepos, m)}</p>
+            <label className="flex items-start gap-2 text-foreground">
+              <Checkbox
+                className="mt-0.5"
+                checked={leaveDirtyBehind}
+                disabled={disabled}
+                onCheckedChange={(checked) => setLeaveDirtyBehind(checked === true)}
+              />
+              <span>{m(LEAVE_DIRTY_TRACKED_REPOSITORIES_LABEL)}</span>
+            </label>
+          </div>
+        ) : null}
         {needsProject && project.picker === null && project.clone === undefined ? (
           <p className="px-1 text-xs text-muted-foreground">
             {chosen?.reason ?? gt`No project is available on this machine.`}
@@ -268,6 +289,7 @@ function PendingHandoffRequest(props: {
             type="button"
             disabled={
               disabled ||
+              dirtyBlocked ||
               target === undefined ||
               (needsProject && !project.projectId && !project.clone)
             }
